@@ -105,7 +105,7 @@ production, with no user input: no approvals, manual triggers or hand-run steps.
 are the only gate, so they must be good enough to trust. If a change needs a new check or release step,
 add it to the pipeline in the same change.
 
-One pipeline runs on every push. Each stage starts only if the one before it passed:
+One pipeline runs on every push and every pull request. Each stage starts only if the one before it passed:
 
 1. **Test:** lint, unit tests and any other code tests. Coverage below 100% fails the stage.
 2. **Build:** build the image.

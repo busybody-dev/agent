@@ -2,6 +2,7 @@
 # Stages: test, then (once there is an image to build) build, test the image, release.
 name: Pipeline
 
+# A push tests the branch as it is. A pull request, from a fork or not, tests it merged into its target.
 on:
   push:
     branches: ["**"]
@@ -13,8 +14,6 @@ permissions:
 jobs:
   test:
     name: Test
-    # Branches in this repo already run on push, so pull requests only add a run for forks.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
