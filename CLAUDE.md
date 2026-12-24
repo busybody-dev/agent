@@ -76,8 +76,10 @@ doesn't touch the others.
 - **Think through the edge cases before adding code, and test every one.** Coverage only proves a line
   ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
   Every bug fix starts with a test that fails without it.
-- Test decoys over real loopback sockets, and fuzz anything that parses network input. Packet-mode
-  tests may skip locally when `NET_RAW` is missing, but the pipeline always runs them with it.
+- Test decoys over real loopback sockets, and fuzz anything that parses network input.
+- **Test both with and without `NET_RAW`.** With it, packet mode must catch scans. Without it, the agent
+  must fall back to listener only, report that mode and still catch connections. The pipeline always
+  runs both; a test may skip only on a developer's machine that can't provide `NET_RAW`.
 
 ## Image
 
@@ -97,7 +99,7 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
 
 1. **Test:** lint, unit tests and any other code tests. Coverage below 100% fails the stage.
 2. **Build:** build the image.
-3. **Test the image:** run it and check that it works, including read-only and without `NET_RAW`.
+3. **Test the image:** run it read-only, once with `NET_RAW` and once without, and check that it works.
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
 
