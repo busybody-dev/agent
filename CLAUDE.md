@@ -113,13 +113,15 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
 
-- A push to `main` releases the next version and moves `latest` to it. A push to any other branch
-  publishes a test image tagged with its commit SHA only.
+- A push to `main` releases the next version and moves `latest` to it. Every other branch stops after
+  stage 3.
+- An image stays inside the pipeline until it has passed every test. One that fails, or that isn't from
+  `main`, is thrown away and never reaches a registry.
 - Versions are the UTC build date and time, set by the pipeline: `YYYY.MMDD.HHMMSS`, without leading
   zeros in any part, so 5 January 2027 at 09:30:45 is `2027.105.93045`. That keeps them valid SemVer,
   which Helm needs, and they sort in release order. They say nothing about compatibility, so call out
   breaking changes and security fixes in the release notes.
-- Pull requests from forks stop after stage 3 and never get credentials.
+- Pull requests from forks also stop after stage 3, and never get credentials.
 - `main` accepts only changes that have already passed the pipeline.
 - Only the pipeline publishes, and a released version is never overwritten.
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
