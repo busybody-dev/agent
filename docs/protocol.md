@@ -71,9 +71,9 @@ A hit is one touch of the agent: a packet, a connection, a login attempt, a web 
 | `via`            | `listener` or `packet`: which detection mode saw it                                 |
 | `decoy`          | The decoy on that port. Left out when a scan touches a port that has no decoy       |
 | `source.ip`      | Where it came from                                                                  |
-| `source.port`    | The source port. Left out for pings                                                 |
+| `source.port`    | The source port. Left out for ICMP                                                  |
 | `source.claimed` | `true` when the address is unproven and could be spoofed. `false` once a TCP handshake has completed |
-| `dest`           | The address, port and `proto` (`tcp`, `udp` or `icmp`) that were touched, as the agent sees them. Pings have no port |
+| `dest`           | The address, port and `proto` (`tcp`, `udp` or `icmp`) that were touched, as the agent sees them. ICMP has no port |
 | `detail`         | What was captured. It depends on the kind of hit                                    |
 
 A scan followed by a connection produces a `packet` hit and a `listener` hit, each with its own `id`.
@@ -141,9 +141,10 @@ data and `claimed` is always `true`.
 
 `ttl` and `window` come from the packet and hint at the source's operating system.
 
-### Pings
+### ICMP
 
-Packet mode also reports pings (echo requests), over IPv4 and IPv6. Other ICMP messages aren't reported.
+Packet mode also reports ICMP echo requests (pings), over IPv4 and IPv6. `proto` is `icmp` for both.
+Other ICMP messages aren't reported.
 
 ```json
 {
@@ -158,9 +159,10 @@ Packet mode also reports pings (echo requests), over IPv4 and IPv6. Other ICMP m
 }
 ```
 
-The first ping from a source is reported straight away. If the same source keeps pinging, the agent
-counts the rest and reports them as one hit a minute. `count` is how many pings the hit covers, and `ts`
-is when the first of them arrived. `claimed` is always `true`, because a ping's source can be spoofed.
+The first echo request from a source is reported straight away. If the same source keeps sending them, the
+agent counts the rest and reports them as one hit a minute. `count` is how many requests the hit covers,
+and `ts` is when the first of them arrived. `claimed` is always `true`, because the source of an ICMP
+packet can be spoofed.
 
 ## Heartbeats
 
@@ -194,7 +196,7 @@ default.
 | `version`      | The agent's version                                                                   |
 | `uptime_s`     | Seconds since the agent started                                                       |
 | `mode`         | The mode set in the config                                                            |
-| `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and pings aren't seen                        |
+| `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and ICMP aren't seen                        |
 | `address`      | Where to find the agent: an IP address or a domain name. See below                    |
 | `tags`         | Tags from the config, for rules to match on                                           |
 | `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`     |
