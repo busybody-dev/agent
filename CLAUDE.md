@@ -72,7 +72,7 @@ doesn't touch the others.
 - Go, built as a single static binary without cgo.
 - `cmd/busybody-agent` only starts the program. Everything else lives in `internal/`, one package per
   job, and each package's `doc.go` says what it's for. Each decoy type has its own package under
-  `internal/decoy/`.
+  `internal/decoy/`, and each kind of packet we detect has one under `internal/packet/`.
 - Prefer the standard library. Users audit this code, so justify every new dependency in its pull
   request.
 - Run `gofmt -l .`, `go vet ./...` and `go test -race ./...` before every commit.
