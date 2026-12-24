@@ -71,6 +71,11 @@ doesn't touch the others.
 - Prefer the standard library. Users audit this code, so justify every new dependency in its pull
   request.
 - Run `gofmt -l .`, `go vet ./...` and `go test -race ./...` before every commit.
+- **All code has 100% unit test coverage.** No exclusions: if something is hard to test, restructure it
+  until it isn't.
+- **Think through the edge cases before adding code, and test every one.** Coverage only proves a line
+  ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
+  Every bug fix starts with a test that fails without it.
 - Test decoys over real loopback sockets, and fuzz anything that parses network input. Packet-mode
   tests skip with a clear message when `NET_RAW` is missing.
 
@@ -90,7 +95,7 @@ add it to the pipeline in the same change.
 
 One pipeline runs on every push. Each stage starts only if the one before it passed:
 
-1. **Test:** lint, unit tests and any other code tests.
+1. **Test:** lint, unit tests and any other code tests. Coverage below 100% fails the stage.
 2. **Build:** build the image.
 3. **Test the image:** run it and check that it works, including read-only and without `NET_RAW`.
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
