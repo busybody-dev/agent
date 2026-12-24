@@ -47,13 +47,14 @@ doesn't touch the others.
 - **Listener** is always on. It sees full connections to decoy ports.
 - **Packet mode** is added when raw packets are available (`NET_RAW`). It catches SYN scans
   (`nmap -sS`) on any port that reaches the agent's network namespace, and records the source and SYN
-  only.
+  only. It also catches pings (ICMP and ICMPv6 echo requests), but no other ICMP messages. The operating
+  system answers pings; the agent never does.
 - With `mode: auto`, missing `NET_RAW` is normal (restricted Kubernetes namespaces drop it). Fall back
   to listener only and report that mode; don't exit.
 - Each hit says which mode saw it. A scan followed by a connection is reported by both.
-- A SYN's source address can be spoofed; a completed TCP handshake proves it. Keep the two distinct in
+- The source address of a SYN or a ping can be spoofed; a completed TCP handshake proves it. Keep the two distinct in
   every hit.
-- Packet hits also carry TTL and TCP window size, which the hub uses for its source OS hint.
+- Packet hits also carry the TTL and, for a SYN, the TCP window size, which the hub uses for its source OS hint.
 
 ## Talking to the hub
 
@@ -87,6 +88,11 @@ doesn't touch the others.
   `NET_RAW`.
 - Ship only the agent binary and what it needs at runtime: no shell or package manager.
 - Pin base images by digest.
+- The health check is a command in the agent binary, `busybody-agent healthcheck`. It opens no network
+  port, needs no writable disk and never touches a decoy, because that would be a hit.
+- It fails only when the agent itself is stuck. An unreachable hub, a rejected token or a failed decoy is
+  still healthy: a restart fixes none of them and loses the queued hits. An agent that detects it's stuck
+  exits, so that it gets restarted.
 
 ## CI/CD
 

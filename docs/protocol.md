@@ -1,0 +1,244 @@
+# Ingest protocol
+
+How the Busybody agent reports to a hub. The Busybody hub speaks this protocol, and so can any receiver
+you write: set `hub` and `token` in the agent's config, and it sends the same requests to you.
+
+The agent makes outbound HTTPS requests only. A hub never connects to the agent, and nothing in a
+response changes how the agent behaves beyond when it sends next.
+
+## Requests
+
+Everything goes to one endpoint, under the configured `hub` address (`https://ingest.busybody.dev` by
+default):
+
+```http
+POST /v1/events
+Authorization: Bearer <agent token>
+Content-Type: application/json
+User-Agent: busybody-agent/<version>
+```
+
+The body is either one event (a JSON object) or a batch (a JSON array of events). Receivers must accept
+both. A body is at most 1 MiB, however many events it holds.
+Hits are sent as soon as they happen, so batches only form during a burst or after the hub was
+unreachable.
+
+- The agent requires HTTPS with a valid certificate and TLS 1.2 or later.
+- It doesn't follow redirects, so its token is never sent to another address.
+- Each request times out after 10 seconds.
+
+## Events
+
+Every event has these fields:
+
+| Field   | Type   | Meaning                                                                      |
+| ------- | ------ | ---------------------------------------------------------------------------- |
+| `id`    | string | A UUID, unique to this event. It stays the same when the event is sent again |
+| `event` | string | `hit` or `heartbeat`                                                         |
+| `agent` | string | The agent's name from its config                                             |
+| `ts`    | string | When it happened, by the agent's clock: RFC 3339, in UTC                     |
+
+The token decides which agent an event belongs to. Treat `agent` as a label, not as proof of identity.
+
+Fields that don't apply are left out. Names ending in `_b64` hold bytes exactly as an attacker sent
+them, base64-encoded, because they may not be valid text.
+
+## Hits
+
+A hit is one touch of the agent: a packet, a connection, a login attempt, a web request or a datagram.
+
+```json
+{
+  "id": "0b9f6c1e-6a0e-4c39-9a53-0f3f6f0f7a11",
+  "event": "hit",
+  "agent": "fake-db-01",
+  "ts": "2026-11-25T00:07:41.208Z",
+  "via": "listener",
+  "decoy": { "type": "tcp", "port": 5432 },
+  "source": { "ip": "192.0.2.14", "port": 51544, "claimed": false },
+  "dest": { "ip": "192.0.2.40", "port": 5432, "proto": "tcp" },
+  "detail": {
+    "bytes_in": 71,
+    "truncated": false,
+    "duration_ms": 2140,
+    "capture_b64": "AAAACATSFi8AAAA/AAMAAHVzZXIAcG9zdGdyZXMAZGF0YWJhc2UAcG9zdGdyZXMAYXBwbGljYXRpb25fbmFtZQBwc3FsAAA="
+  }
+}
+```
+
+| Field            | Meaning                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `via`            | `listener` or `packet`: which detection mode saw it                                 |
+| `decoy`          | The decoy on that port. Left out when a scan touches a port that has no decoy       |
+| `source.ip`      | Where it came from                                                                  |
+| `source.port`    | The source port. Left out for pings                                                 |
+| `source.claimed` | `true` when the address is unproven and could be spoofed. `false` once a TCP handshake has completed |
+| `dest`           | The address, port and `proto` (`tcp`, `udp` or `icmp`) that were touched, as the agent sees them. Pings have no port |
+| `detail`         | What was captured. It depends on the kind of hit                                    |
+
+A scan followed by a connection produces a `packet` hit and a `listener` hit, each with its own `id`.
+
+### TCP, UDP and HTTP
+
+One hit per TCP connection, UDP datagram or HTTP request.
+
+| Field in `detail` | Meaning                                                                        |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `bytes_in`        | How many bytes the agent received                                              |
+| `capture_b64`     | Those bytes, up to the first 64 KiB. For HTTP, the whole request with its headers |
+| `truncated`       | `true` when more arrived than `capture_b64` holds                              |
+| `duration_ms`     | How long the connection was open. TCP only                                     |
+| `partial`         | `true` when the connection is still open. See below                            |
+
+UDP hits always have `claimed: true`, because UDP has no handshake.
+
+**Partial hits.** A client can hold a connection open for a long time, and the alert shouldn't wait for
+it. If a TCP connection is still open after 2 seconds, the agent sends the hit straight away with
+`partial: true`. When the connection closes, it sends the complete hit with the same `id` and without
+`partial`.
+
+### SSH
+
+One hit per login attempt, sent as it happens. `detail.login` holds the attempt:
+
+```json
+{
+  "id": "5d0a4b52-3c0f-4a57-8a3e-7e4f0c1f2b22",
+  "event": "hit",
+  "agent": "fake-db-01",
+  "ts": "2026-11-25T00:09:12.530Z",
+  "via": "listener",
+  "decoy": { "type": "ssh", "port": 22 },
+  "source": { "ip": "192.0.2.77", "port": 40112, "claimed": false },
+  "dest": { "ip": "192.0.2.40", "port": 22, "proto": "tcp" },
+  "detail": {
+    "login": { "method": "password", "user_b64": "cm9vdA==", "password_b64": "aHVudGVyMg==" }
+  }
+}
+```
+
+`method` is `password`, with `password_b64`, or `publickey`, with `public_key_b64` (the key in SSH wire
+format). A connection that ends without a login attempt is reported as a TCP connection, with the `ssh`
+decoy.
+
+### SYN scans
+
+One hit per TCP SYN seen in packet mode, on any port. No connection exists yet, so there is no captured
+data and `claimed` is always `true`.
+
+```json
+{
+  "id": "a7c3f7de-91b4-4f0c-b1de-2f8f4f6a3c33",
+  "event": "hit",
+  "agent": "fake-db-01",
+  "ts": "2026-11-25T00:05:03.402Z",
+  "via": "packet",
+  "source": { "ip": "192.0.2.14", "port": 43210, "claimed": true },
+  "dest": { "ip": "192.0.2.40", "port": 3389, "proto": "tcp" },
+  "detail": { "bytes_in": 0, "ttl": 64, "window": 64240 }
+}
+```
+
+`ttl` and `window` come from the packet and hint at the source's operating system.
+
+### Pings
+
+Packet mode also reports pings (echo requests), over IPv4 and IPv6. Other ICMP messages aren't reported.
+
+```json
+{
+  "id": "c4b8d2e6-1f3a-4e59-a0c7-9d6e5f4a3b55",
+  "event": "hit",
+  "agent": "fake-db-01",
+  "ts": "2026-11-25T00:04:58.117Z",
+  "via": "packet",
+  "source": { "ip": "192.0.2.14", "claimed": true },
+  "dest": { "ip": "192.0.2.40", "proto": "icmp" },
+  "detail": { "count": 1, "ttl": 64 }
+}
+```
+
+The first ping from a source is reported straight away. If the same source keeps pinging, the agent
+counts the rest and reports them as one hit a minute. `count` is how many pings the hit covers, and `ts`
+is when the first of them arrived. `claimed` is always `true`, because a ping's source can be spoofed.
+
+## Heartbeats
+
+The agent sends a heartbeat when it starts and then every 60 seconds. If they stop, treat the agent as
+missing: a dead decoy looks exactly like a quiet network. The Busybody hub alerts after 3 misses by
+default.
+
+```json
+{
+  "id": "e1f2a9b0-77c5-4d1b-8f63-5b8d9c0e4d44",
+  "event": "heartbeat",
+  "agent": "fake-printer-2f",
+  "ts": "2026-11-25T00:01:12Z",
+  "version": "2026.1124.93045",
+  "uptime_s": 570240,
+  "mode": "auto",
+  "packet_mode": true,
+  "address": "192.0.2.50",
+  "tags": ["env=office", "site=tlv"],
+  "decoys": [
+    { "type": "udp", "port": 161, "status": "listening" },
+    { "type": "tcp", "port": 9100, "status": "failed", "error": "address in use" }
+  ],
+  "dropped_hits": 0,
+  "warnings": []
+}
+```
+
+| Field          | Meaning                                                                               |
+| -------------- | ------------------------------------------------------------------------------------- |
+| `version`      | The agent's version                                                                   |
+| `uptime_s`     | Seconds since the agent started                                                       |
+| `mode`         | The mode set in the config                                                            |
+| `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and pings aren't seen                        |
+| `address`      | Where to find the agent: an IP address or a domain name. See below                    |
+| `tags`         | Tags from the config, for rules to match on                                           |
+| `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`     |
+| `dropped_hits` | Hits lost since the agent started, because the queue filled up or the hub refused them |
+| `warnings`     | Problems that need someone's attention, in plain language                             |
+
+**`address`** is the IP address the agent uses to reach the hub, as the agent sees it. Behind NAT, such as
+Docker's default network, that's an internal address, so the `address` setting can replace it with any IP
+address or domain name. The setting changes only this field: `dest` in a hit is always what the agent saw.
+
+Heartbeats are sent on their own, never in a batch, so waiting hits can't delay them. A heartbeat that
+fails isn't sent again; the next one replaces it.
+
+## Responses
+
+The agent looks only at the status code and `Retry-After`, and ignores the body.
+
+| Status                  | Meaning                  | What the agent does                                             |
+| ----------------------- | ------------------------ | --------------------------------------------------------------- |
+| Any `2xx`               | Every event is stored    | Removes them from its queue                                     |
+| `400`, `422`            | An event is invalid      | Splits the batch in half and tries each part, until only the invalid events are left. Drops those |
+| `401`, `403`            | The token is rejected    | Keeps its hits and tries again every minute                     |
+| `413`                   | The body is too large    | Splits the batch. Drops a single event that is still too large  |
+| `429`, `503`            | Slow down                | Waits as long as `Retry-After` says, up to 5 minutes            |
+| Anything else, or no answer | A temporary problem  | Tries again after 1 second, doubling up to 60 seconds, with some random variation |
+
+A batch is accepted or refused as a whole. Without `Retry-After`, `429` and `503` are treated as
+temporary problems.
+
+Hits wait in a limited queue in memory. When it's full, the oldest are dropped and counted in
+`dropped_hits`. Restarting the agent empties the queue.
+
+## Writing a receiver
+
+1. Check the token on every request, and answer `401` if it's wrong.
+2. Answer `2xx` only once the events are safely stored. Until then the agent still has them.
+3. Expect repeats: if an answer gets lost, the same event arrives again. Keep one event per `id`. A
+   complete hit replaces a partial one with the same `id`, never the other way round.
+4. Don't rely on order. Hits can arrive late, or after newer ones, so sort by `ts`.
+5. Ignore fields you don't know, and answer `2xx` to `event` types you don't know.
+6. Treat everything in `detail` as hostile. Never run it, render it as HTML or put it in a log
+   unescaped. It can also contain real passwords, so protect it.
+
+## Changes to this protocol
+
+Within `/v1`, changes only add: new optional fields, new `event` types and new decoy types. Removing a
+field, or changing what one means, needs a new version of the endpoint.
