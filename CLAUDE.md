@@ -75,7 +75,8 @@ doesn't touch the others.
   `internal/decoy/`, and each kind of packet we detect has one under `internal/packet/`.
 - Prefer the standard library. Users audit this code, so justify every new dependency in its pull
   request.
-- Run `gofmt -l .`, `go vet ./...` and `go test -race ./...` before every commit.
+- Run `gofmt -l .`, `go vet ./...`, staticcheck (the version pinned in the pipeline) and
+  `go test -race ./...` before every commit.
 - **All code has 100% unit test coverage.** No exclusions: if something is hard to test, restructure it
   until it isn't.
 - **Think through the edge cases before adding code, and test every one.** Coverage only proves a line
