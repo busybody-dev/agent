@@ -25,7 +25,7 @@ var (
 // in any setting.
 func (c *checker) check(s settings, env map[string]string, hostname func() (string, error)) Config {
 	return Config{
-		Token:   c.token(s.token, env),
+		Token:   NewSecret(c.token(s.token, env)),
 		Hub:     c.hub(s.hub),
 		Name:    c.name(s.name, hostname),
 		Address: c.address(s.address),

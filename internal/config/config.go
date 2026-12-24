@@ -43,8 +43,8 @@ type Decoy struct {
 
 // Config is the agent's settings, checked and with defaults filled in.
 type Config struct {
-	// Token proves to the hub which agent this is. Never log it.
-	Token string
+	// Token proves to the hub which agent this is.
+	Token Secret
 	// Hub is the hub's base URL, without a slash at the end.
 	Hub string
 	// Name is what the hub calls this agent.

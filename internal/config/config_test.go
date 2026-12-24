@@ -56,9 +56,9 @@ func wantProblems(t *testing.T, got []string, want ...string) {
 
 func TestLoad(t *testing.T) {
 	const minimal = "token: " + secret + "\ndecoys: [{ type: ssh, port: 22 }]\n"
-	defaults := Config{Token: secret, Hub: DefaultHub, Name: "db-host-3", Mode: ModeAuto,
+	defaults := Config{Token: NewSecret(secret), Hub: DefaultHub, Name: "db-host-3", Mode: ModeAuto,
 		Decoys: []Decoy{{SSH, 22}}}
-	full := Config{Token: secret, Hub: "https://hub.example.com/in", Name: "fake-db-02", Address: "192.0.2.40",
+	full := Config{Token: NewSecret(secret), Hub: "https://hub.example.com/in", Name: "fake-db-02", Address: "192.0.2.40",
 		Tags: []string{"env=prod", "team=data"}, Mode: ModeListener,
 		Decoys: []Decoy{{SSH, 22}, {TCP, 5432}, {UDP, 161}, {HTTP, 8080}}}
 
@@ -398,7 +398,7 @@ func TestDocsExamples(t *testing.T) {
 		}
 		return code
 	}
-	want := Config{Token: secret, Hub: DefaultHub, Name: "fake-db-02", Tags: []string{"env=prod", "team=data"},
+	want := Config{Token: NewSecret(secret), Hub: DefaultHub, Name: "fake-db-02", Tags: []string{"env=prod", "team=data"},
 		Mode: ModeAuto, Decoys: []Decoy{{SSH, 22}, {TCP, 5432}, {UDP, 161}, {HTTP, 8080}}}
 
 	fromFile, err := Load(write(t, example("yaml")), []string{"BUSYBODY_TOKEN=" + secret}, host)
@@ -450,8 +450,8 @@ func FuzzLoad(f *testing.F) {
 			}
 			return
 		}
-		if cfg.Token == "" || strings.ContainsAny(cfg.Token, " \r\n") {
-			t.Errorf("unsafe token %q", cfg.Token)
+		if token := cfg.Token.Reveal(); token == "" || strings.ContainsAny(token, " \r\n") {
+			t.Errorf("unsafe token %q", token)
 		}
 		if !strings.HasPrefix(cfg.Hub, "https://") {
 			t.Errorf("hub %q isn't HTTPS", cfg.Hub)

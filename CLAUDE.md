@@ -21,7 +21,8 @@ separate, hosted product.
    heartbeats. Report dropped hits too.
 5. **Captures go to the hub, not to logs.** Send bytes raw and unmodified, including attempted
    passwords, and say when they were truncated. Never write captured data or the agent token to logs,
-   errors or warnings.
+   errors or warnings. The token is a `config.Secret`, which hides itself when printed. Only
+   `internal/hubclient` may call `Reveal()`.
 6. **Record, don't judge.** Report every hit. Suppression, deduplication and grouping are hub rules.
 
 ## Configuration
