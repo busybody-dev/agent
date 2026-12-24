@@ -1,34 +1,45 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
+# Secrets. This repo is public: never commit real tokens, keys or configs.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+/busybody.yaml
+*.local.yaml
+
+# Packet captures can hold real attacker or network data.
+# Made-up ones for tests belong in a testdata folder.
+*.pcap
+*.pcapng
+!**/testdata/**/*.pcap
+!**/testdata/**/*.pcapng
+
+# Build output
+/bin/
+/dist/
+/busybody-agent
 *.exe
-*.exe~
-*.dll
-*.so
-*.dylib
 
-# Test binary, built with `go test -c`
+# Go test binaries, coverage and profiles.
+# Fuzz failures in testdata/fuzz are not ignored: commit them as regression tests.
 *.test
-
-# Code coverage profiles and other test artifacts
 *.out
-coverage.html
-coverage.txt
-coverage.xml
 *.coverprofile
-profile.cov
+*.prof
+/coverage.*
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
+# Go workspace
 go.work
 go.work.sum
 
-# env file
-.env
+# Personal Claude Code settings
+CLAUDE.local.md
+.claude/settings.local.json
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
