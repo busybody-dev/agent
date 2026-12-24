@@ -1,0 +1,111 @@
+# Busybody agent
+
+The open-source (Apache-2.0) honeypot agent for Busybody. One agent is one fake host: it opens decoy
+ports inside a network and reports anything that touches them to the Busybody hub. Nothing legitimate
+talks to a decoy, so every touch matters.
+
+This repo is the agent only. The hub (dashboard, rules, alert grouping, notifications, billing) is a
+separate, hosted product.
+
+## Rules that must not break
+
+1. **Outbound HTTPS only.** The agent sends heartbeats and hits to the configured hub and nothing else.
+   No telemetry, update checks or third-party calls. The only listening ports are decoys: no
+   management, metrics or health port.
+2. **Never help an attacker.** No decoy grants a login, runs a command, proxies traffic, or reads or
+   writes files on an attacker's behalf. UDP decoys never reply, so they can't be used for amplification.
+3. **Everything from the network is hostile.** Bound every read, connection, duration and buffer. A
+   malformed or hostile client must never crash the agent or take down another decoy.
+4. **Never fail silently.** A dead decoy looks exactly like a quiet network. If a decoy can't bind,
+   report it as failed with the reason (`address in use`), keep the others running, and keep sending
+   heartbeats. Report dropped hits too.
+5. **Captures go to the hub, not to logs.** Send bytes raw and unmodified, including attempted
+   passwords, and say when they were truncated. Never write captured data or the agent token to logs,
+   errors or warnings.
+6. **Record, don't judge.** Report every hit. Suppression, deduplication and grouping are hub rules.
+
+## Configuration
+
+- Settings can come from a config file or environment variables. The options will change over time, so
+  the reference belongs in `docs/configuration.md`, not here. Update it in the same change as the code.
+- The Busybody hub is the default. Someone using it only sets a token; `hub` is needed only to send hits
+  to a different receiver, which must work exactly the same way.
+- Config lives with the agent. The hub shows what the agent reports; it doesn't push config.
+
+## Decoys
+
+- `ssh` refuses every login and records the usernames, passwords and keys offered.
+- `tcp` accepts connections and records the raw payload.
+- `udp` stays silent and records datagrams.
+- `http` serves a page, such as a login form, and records the full request.
+
+More types will be added. Keep each one self-contained behind a shared interface, so adding a type
+doesn't touch the others.
+
+## Detection modes
+
+- **Listener** is always on. It sees full connections to decoy ports.
+- **Packet mode** is added when raw packets are available (`NET_RAW`). It catches SYN scans
+  (`nmap -sS`) on any port that reaches the agent's network namespace, and records the source and SYN
+  only.
+- With `mode: auto`, missing `NET_RAW` is normal (restricted Kubernetes namespaces drop it). Fall back
+  to listener only and report that mode; don't exit.
+- Each hit says which mode saw it. A scan followed by a connection is reported by both.
+- A SYN's source address can be spoofed; a completed TCP handshake proves it. Keep the two distinct in
+  every hit.
+- Packet hits also carry TTL and TCP window size, which the hub uses for its source OS hint.
+
+## Talking to the hub
+
+- The ingest protocol is public, and other receivers implement it. Its spec belongs in
+  `docs/protocol.md`: update it in the same change as the code, and don't break existing receivers.
+- A hit should reach the hub within a couple of seconds.
+- A slow or unreachable hub must never block a decoy. Queue hits in bounded memory, retry with backoff,
+  and report anything dropped.
+- If the hub is unreachable or rejects the token, log the reason clearly, keep the decoys listening and
+  keep trying. Don't exit.
+
+## Code
+
+- Go, built as a single static binary without cgo.
+- Prefer the standard library. Users audit this code, so justify every new dependency in its pull
+  request.
+- Run `gofmt -l .`, `go vet ./...` and `go test -race ./...` before every commit.
+- Test decoys over real loopback sockets, and fuzz anything that parses network input. Packet-mode
+  tests skip with a clear message when `NET_RAW` is missing.
+
+## Image
+
+- It must run with a read-only filesystem and no capability beyond `NET_RAW`, and still work without
+  `NET_RAW`.
+- Ship only the agent binary and what it needs at runtime: no shell or package manager.
+- Pin base images by digest.
+
+## CI/CD
+
+GitHub Actions runs one pipeline on every push. Each stage starts only if the one before it passed:
+
+1. **Test:** lint, unit tests and any other code tests.
+2. **Build:** build the image.
+3. **Test the image:** run it and check that it works, including read-only and without `NET_RAW`.
+4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
+   `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
+
+- A push to `main` releases the next version and moves `latest` to it. A push to any other branch
+  publishes a test image tagged with its commit SHA only.
+- Versions are the UTC build date and time, set by the pipeline: `YYYY.MMDD.HHMMSS`, without leading
+  zeros in any part, so 5 January 2027 at 09:30:45 is `2027.105.93045`. That keeps them valid SemVer,
+  which Helm needs, and they sort in release order. They say nothing about compatibility, so call out
+  breaking changes and security fixes in the release notes.
+- Pull requests from forks stop after stage 3 and never get credentials.
+- Only the pipeline publishes, and a released version is never overwritten.
+- Pin third-party actions by commit SHA, and give each job only the permissions it needs.
+
+## Working in this repo
+
+- This repo is public. Don't commit hub internals, design files, real tokens or real captures. Use
+  documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) in tests.
+- Security reports follow the organisation's `SECURITY.md`, which this repo inherits from
+  `busybody-dev/.github`. Don't add a copy here.
+- User-facing words: say **agent**, **decoy**, **hit**, **hub**. Not "sensor", "trap" or "event".
+- Write messages in plain language that say what happened and what to do next.
