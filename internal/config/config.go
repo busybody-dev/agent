@@ -1,0 +1,151 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+)
+
+// DefaultPath is where the agent looks for its config file.
+const DefaultPath = "/etc/busybody/busybody.yaml"
+
+// DefaultHub is the Busybody hub, used when no other hub is set.
+const DefaultHub = "https://ingest.busybody.dev"
+
+// Mode says how the agent watches for hits.
+type Mode string
+
+const (
+	// ModeAuto listens on the decoy ports and adds packet mode when raw packets are available.
+	ModeAuto Mode = "auto"
+	// ModeListener only listens on the decoy ports.
+	ModeListener Mode = "listener"
+)
+
+// DecoyType is what a decoy pretends to be.
+type DecoyType string
+
+// The decoy types the agent supports.
+const (
+	SSH  DecoyType = "ssh"
+	TCP  DecoyType = "tcp"
+	UDP  DecoyType = "udp"
+	HTTP DecoyType = "http"
+)
+
+// Decoy is one port for the agent to open.
+type Decoy struct {
+	Type DecoyType
+	Port uint16
+}
+
+// Config is the agent's settings, checked and with defaults filled in.
+type Config struct {
+	// Token proves to the hub which agent this is. Never log it.
+	Token string
+	// Hub is the hub's base URL, without a slash at the end.
+	Hub string
+	// Name is what the hub calls this agent.
+	Name string
+	// Address is the IP address or domain name to show in the hub. It's empty when not set, and then the
+	// agent reports the address it sees.
+	Address string
+	Tags    []string
+	Mode    Mode
+	Decoys  []Decoy
+}
+
+// Error lists everything wrong with the settings, so they can all be fixed in one go. It never contains
+// the token.
+type Error struct {
+	Problems []string
+}
+
+func (e *Error) Error() string {
+	if len(e.Problems) == 1 {
+		return "there is a problem with the settings: " + e.Problems[0]
+	}
+	return fmt.Sprintf("there are %d problems with the settings:\n  - %s",
+		len(e.Problems), strings.Join(e.Problems, "\n  - "))
+}
+
+// Load reads the settings from the file at path and from environ, which holds "NAME=value" strings as
+// returned by os.Environ. A variable wins over the same setting in the file. The file is optional.
+// hostname supplies the agent's name when none is set. If anything is wrong, the error is an *Error.
+func Load(path string, environ []string, hostname func() (string, error)) (Config, error) {
+	c := &checker{}
+	var s settings
+
+	data, err := os.ReadFile(path)
+	missing := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case err == nil:
+		s = c.parseFile(path, data)
+	case !missing:
+		c.addf(path, "%s", readProblem(err))
+	}
+
+	env := envMap(environ)
+	s.override(c.parseEnv(env))
+
+	cfg := c.check(s, env, hostname)
+	if len(c.problems) > 0 {
+		if missing {
+			c.problems = append(c.problems, "there is no config file at "+path+
+				", so only environment variables were used")
+		}
+		return Config{}, &Error{Problems: c.problems}
+	}
+	return cfg, nil
+}
+
+// item is a setting's text and where it was set, for use in messages.
+type item struct {
+	text  string
+	where string
+}
+
+// decoyItem is a decoy as written, before it's checked.
+type decoyItem struct {
+	typ, port item
+}
+
+// settings holds what was written, before it's checked. A nil field was not set. Decoys that were set but
+// couldn't be read are an empty list, not nil, because that problem is already reported.
+type settings struct {
+	token, hub, name, address, mode *item
+	tags                            []item
+	decoys                          []decoyItem
+}
+
+// override replaces every setting that is also set in by.
+func (s *settings) override(by settings) {
+	for _, f := range []struct{ to, from **item }{
+		{&s.token, &by.token},
+		{&s.hub, &by.hub},
+		{&s.name, &by.name},
+		{&s.address, &by.address},
+		{&s.mode, &by.mode},
+	} {
+		if *f.from != nil {
+			*f.to = *f.from
+		}
+	}
+	if by.tags != nil {
+		s.tags = by.tags
+	}
+	if by.decoys != nil {
+		s.decoys = by.decoys
+	}
+}
+
+// checker collects problems instead of stopping at the first one.
+type checker struct {
+	problems []string
+}
+
+func (c *checker) addf(where, format string, args ...any) {
+	c.problems = append(c.problems, where+": "+fmt.Sprintf(format, args...))
+}

@@ -1,7 +1,7 @@
 # Ingest protocol
 
 How the Busybody agent reports to a hub. The Busybody hub speaks this protocol, and so can any receiver
-you write: set `hub` and `token` in the agent's config, and it sends the same requests to you.
+you write: set `hub` and `token` in the agent's [settings](configuration.md), and it sends the same requests to you.
 
 The agent makes outbound HTTPS requests only. A hub never connects to the agent, and nothing in a
 response changes how the agent behaves beyond when it sends next.
@@ -35,7 +35,7 @@ Every event has these fields:
 | ------- | ------ | ---------------------------------------------------------------------------- |
 | `id`    | string | A UUID, unique to this event. It stays the same when the event is sent again |
 | `event` | string | `hit` or `heartbeat`                                                         |
-| `agent` | string | The agent's name from its config                                             |
+| `agent` | string | The agent's `name` setting                                                   |
 | `ts`    | string | When it happened, by the agent's clock: RFC 3339, in UTC                     |
 
 The token decides which agent an event belongs to. Treat `agent` as a label, not as proof of identity.

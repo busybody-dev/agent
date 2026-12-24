@@ -22,6 +22,8 @@ requests, even if nothing ever connects to a decoy.
 Hits go to the Busybody hub, which groups them and sends the alerts. To use your own receiver instead,
 point the agent at it. The [protocol](docs/protocol.md) is documented.
 
+Set it up with a config file or environment variables. See [configuration](docs/configuration.md).
+
 ## What leaves your network
 
 Heartbeats and hits, over outbound HTTPS, to the hub you configure. Nothing else: no telemetry and no

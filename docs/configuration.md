@@ -1,0 +1,77 @@
+# Configuration
+
+Set up the agent with a config file, environment variables, or both. If both set the same thing, the
+variable wins, so hosts can share one file and differ in a variable or two.
+
+The agent needs a token and at least one decoy. Everything else has a default.
+
+## Settings
+
+| Setting   | Variable           | Default                       | What it is                                       |
+| --------- | ------------------ | ----------------------------- | ------------------------------------------------ |
+| `token`   | `BUSYBODY_TOKEN`   | Required                      | Proves to the hub which agent this is. Copy it from the hub |
+| `decoys`  | `BUSYBODY_DECOYS`  | Required, at least one        | The decoys to open. See [Decoys](#decoys)        |
+| `name`    | `BUSYBODY_NAME`    | The machine's hostname        | What the hub calls this agent, such as `fake-db-02` |
+| `tags`    | `BUSYBODY_TAGS`    | None                          | Tags for hub rules to match on, such as `env=prod` |
+| `address` | `BUSYBODY_ADDRESS` | The IP address the agent sees | The IP address or domain name to show in the hub |
+| `mode`    | `BUSYBODY_MODE`    | `auto`                        | `auto` or `listener`. See [Mode](#mode)          |
+| `hub`     | `BUSYBODY_HUB`     | `https://ingest.busybody.dev` | Where to send hits. It must use HTTPS            |
+
+In Docker, set `name`, because a container's hostname is a random ID by default. With Docker's default
+network, set `address` too, because the agent sees only its internal address.
+
+## With a file
+
+The agent reads `/etc/busybody/busybody.yaml`:
+
+```yaml
+token: ${BUSYBODY_TOKEN}
+name: fake-db-02
+tags: [env=prod, team=data]
+decoys:
+  - { type: ssh, port: 22 }
+  - { type: tcp, port: 5432 }
+  - { type: udp, port: 161 }
+  - { type: http, port: 8080 }
+```
+
+`${NAME}` takes the token from the environment variable `NAME`, which keeps it out of the file. It works
+only for `token`.
+
+## With environment variables
+
+Each variable is `BUSYBODY_` and the setting's name. Separate tags and decoys with commas, and write a
+decoy as `type:port`:
+
+```sh
+BUSYBODY_TOKEN=<your token>
+BUSYBODY_NAME=fake-db-02
+BUSYBODY_TAGS=env=prod,team=data
+BUSYBODY_DECOYS=ssh:22,tcp:5432,udp:161,http:8080
+```
+
+An empty variable counts as not set. Setting `BUSYBODY_TAGS` or `BUSYBODY_DECOYS` replaces the whole list
+from the file.
+
+## Decoys
+
+| Type   | What it does                                                             |
+| ------ | ------------------------------------------------------------------------ |
+| `ssh`  | Refuses every login, and records the usernames, passwords and keys tried |
+| `tcp`  | Accepts connections, and records what is sent                            |
+| `udp`  | Records what is sent, and never replies                                  |
+| `http` | Serves a page, and records every request in full                         |
+
+Each decoy needs its own port, except that a `udp` decoy can share a port number with another type.
+
+## Mode
+
+- **`auto`** listens on the decoy ports. If the agent has the `NET_RAW` capability, it also catches SYN
+  scans on any port and ICMP echo requests.
+- **`listener`** only listens on the decoy ports.
+
+## When something is wrong
+
+The agent checks its settings when it starts. If anything is wrong, such as a misspelled setting or two
+decoys on one port, it lists every problem and doesn't start. That way a typo can't quietly leave you
+without a decoy. The messages never include your token.
