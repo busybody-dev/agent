@@ -108,9 +108,12 @@ add it to the pipeline in the same change.
 
 One pipeline runs on every push and every pull request. Each stage starts only if the one before it passed:
 
-1. **Test:** lint, unit tests and any other code tests. Coverage below 100% fails the stage.
+1. **Test:** lint, known vulnerabilities, unit tests and any other code tests. Coverage below 100% fails
+   the stage.
 2. **Build:** build the image.
-3. **Test the image:** run it read-only, once with `NET_RAW` and once without, and check that it works.
+3. **Test the image end to end:** run the built image read-only against a fake hub, once with `NET_RAW`
+   and once without. Touch every decoy type from another container, scan it, and check that each hit and
+   heartbeat arrives as `docs/protocol.md` describes. No image is released until this passes.
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
 
