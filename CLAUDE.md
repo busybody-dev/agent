@@ -77,7 +77,7 @@ doesn't touch the others.
   ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
   Every bug fix starts with a test that fails without it.
 - Test decoys over real loopback sockets, and fuzz anything that parses network input. Packet-mode
-  tests skip with a clear message when `NET_RAW` is missing.
+  tests may skip locally when `NET_RAW` is missing, but the pipeline always runs them with it.
 
 ## Image
 
@@ -108,7 +108,10 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
   which Helm needs, and they sort in release order. They say nothing about compatibility, so call out
   breaking changes and security fixes in the release notes.
 - Pull requests from forks stop after stage 3 and never get credentials.
+- `main` accepts only changes that have already passed the pipeline.
 - Only the pipeline publishes, and a released version is never overwritten.
+- **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
+  caught it, and let the pipeline release a newer version.
 - Pin third-party actions by commit SHA, and give each job only the permissions it needs.
 
 ## Working in this repo
