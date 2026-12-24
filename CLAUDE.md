@@ -70,6 +70,9 @@ doesn't touch the others.
 ## Code
 
 - Go, built as a single static binary without cgo.
+- `cmd/busybody-agent` only starts the program. Everything else lives in `internal/`, one package per
+  job, and each package's `doc.go` says what it's for. Each decoy type has its own package under
+  `internal/decoy/`.
 - Prefer the standard library. Users audit this code, so justify every new dependency in its pull
   request.
 - Run `gofmt -l .`, `go vet ./...` and `go test -race ./...` before every commit.
@@ -125,8 +128,8 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
 
 ## Docs and release notes
 
-- **Every change adds a release note** in the same change, written for the people who run the agent. The
-  pipeline publishes it with the release.
+- **Every change adds a release note** in the same change: one file in `changes/`, written for the people
+  who run the agent. The pipeline publishes it with the release.
 - **The agent and its docs always match.** Before changing how the agent behaves, read what the docs say
   about it. Then make the code match the docs, or update the docs in the same change. If it isn't clear
   which one is right, ask.
