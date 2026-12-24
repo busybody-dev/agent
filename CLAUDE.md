@@ -128,8 +128,9 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
 
 ## Docs and release notes
 
-- **Every change adds a release note** in the same change: one file in `changes/`, written for the people
-  who run the agent. The pipeline publishes it with the release.
+- **Every change adds a release note** in the same change: a line in `CHANGELOG.md`, under today's date at
+  the top, written for the people who run the agent. The pipeline publishes the lines added since the
+  last release.
 - **The agent and its docs always match.** Before changing how the agent behaves, read what the docs say
   about it. Then make the code match the docs, or update the docs in the same change. If it isn't clear
   which one is right, ask.
