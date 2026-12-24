@@ -27,7 +27,7 @@ separate, hosted product.
 ## Configuration
 
 - Settings can come from a config file or environment variables. The options will change over time, so
-  the reference belongs in `docs/configuration.md`, not here. Update it in the same change as the code.
+  the reference belongs in `docs/configuration.md`, not here.
 - The Busybody hub is the default. Someone using it only sets a token; `hub` is needed only to send hits
   to a different receiver, which must work exactly the same way.
 - Config lives with the agent. The hub shows what the agent reports; it doesn't push config.
@@ -58,7 +58,7 @@ doesn't touch the others.
 ## Talking to the hub
 
 - The ingest protocol is public, and other receivers implement it. Its spec belongs in
-  `docs/protocol.md`: update it in the same change as the code, and don't break existing receivers.
+  `docs/protocol.md`. Don't break existing receivers.
 - A hit should reach the hub within a couple of seconds.
 - A slow or unreachable hub must never block a decoy. Queue hits in bounded memory, retry with backoff,
   and report anything dropped.
@@ -115,6 +115,17 @@ One pipeline runs on every push. Each stage starts only if the one before it pas
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
   caught it, and let the pipeline release a newer version.
 - Pin third-party actions by commit SHA, and give each job only the permissions it needs.
+
+## Docs and release notes
+
+- **Every change adds a release note** in the same change, written for the people who run the agent. The
+  pipeline publishes it with the release.
+- **The agent and its docs always match.** Before changing how the agent behaves, read what the docs say
+  about it. Then make the code match the docs, or update the docs in the same change. If it isn't clear
+  which one is right, ask.
+- The docs in this repo cover the agent only: installing, configuring and running it, its decoys, and
+  the protocol it speaks. Docs for the hub and the rest of Busybody live elsewhere, so link to them
+  instead of copying them here.
 
 ## Working in this repo
 
