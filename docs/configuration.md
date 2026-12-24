@@ -62,6 +62,10 @@ from the file.
 | `udp`  | Records what is sent, and never replies                                  |
 | `http` | Serves a page, and records every request in full                         |
 
+A `tcp` decoy never replies, and reports every connection, even one that sends nothing. It closes a
+connection after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each `tcp` decoy
+keeps at most 256 connections open at once. Any more are reported, then closed straight away.
+
 Each decoy needs its own port, except that a `udp` decoy can share a port number with another type.
 
 ## Mode
