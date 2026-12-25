@@ -320,6 +320,39 @@ func TestHub(t *testing.T) {
 	}
 }
 
+func TestProxy(t *testing.T) {
+	path := write(t, "token: "+secret+"\ndecoys: [{ type: ssh, port: 22 }]\n")
+	for _, good := range []string{
+		"", " ", "http://proxy.example.com:3128", "http://proxy.example.com:3128/", "https://proxy.example.com",
+		"socks5://192.0.2.1:1080", "socks5h://proxy:1080", "http://[2001:db8::1]:3128", "proxy.example.com:3128",
+		"192.0.2.1:3128", "proxy", "http://user:pass@squid_proxy:3128", "user:pass@proxy:3128",
+	} {
+		for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
+			if _, err := Load(path, []string{name + "=" + good}, host); err != nil {
+				t.Errorf("%s=%q: %v", name, good, err)
+			}
+		}
+	}
+	for _, bad := range []string{
+		"ftp://" + secret + ":21", "http//" + secret + ":3128", "http:/" + secret + ":3128", "http://" + secret + ":port",
+		"http://" + secret + ":0", "http://" + secret + ":", "http://" + secret + ":65536", "http://:3128",
+		"http://proxy:3128\n", "http://user:" + secret + "%@proxy:3128", "http://proxy/" + secret, "https://",
+	} {
+		for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
+			got := problems(t, path, name+"="+bad)
+			wantProblems(t, got, name+": this must be the address of a proxy")
+			if strings.Contains(got[0], secret) {
+				t.Errorf("%s=%q: the message quotes the value: %s", name, bad, got[0])
+			}
+		}
+	}
+	// Only the one that Go uses matters.
+	if _, err := Load(path, []string{"HTTPS_PROXY=http://proxy", "https_proxy=ftp://x"}, host); err != nil {
+		t.Error(err)
+	}
+	wantProblems(t, problems(t, path, "HTTPS_PROXY=ftp://x", "https_proxy=http://proxy"), "HTTPS_PROXY: ")
+}
+
 func TestName(t *testing.T) {
 	long := strings.Repeat("a", maxName)
 	for _, good := range []string{"a", "7", "fake-db-02", "Fake_DB.example", long} {

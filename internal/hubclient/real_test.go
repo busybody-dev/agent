@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -39,12 +40,16 @@ func connect(t *testing.T, handler http.HandlerFunc, maxTLS uint16, trust bool) 
 		t.Fatal(err)
 	}
 	if trust {
-		pool := x509.NewCertPool()
-		pool.AddCert(server.Certificate())
-		c.http.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
+		trustServer(c, server)
 	}
 	t.Cleanup(c.http.CloseIdleConnections)
 	return c, &logged
+}
+
+func trustServer(c *Client, server *httptest.Server) {
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	c.http.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
 }
 
 func TestRequest(t *testing.T) {
@@ -157,11 +162,20 @@ func TestReusesConnections(t *testing.T) {
 }
 
 func TestLocalAddress(t *testing.T) {
-	c := newClient(t, io.Discard)
-	for host, want := range map[string]string{"127.0.0.1:8443": "127.0.0.1", "127.0.0.1": "127.0.0.1", "127.0.0.1:99999": ""} {
-		c.request.URL.Host = host
-		if got := c.localAddress(t.Context()); got != want {
-			t.Errorf("hub at %s: address = %q, want %q", host, got, want)
-		}
+	c := fakeClient(t, io.Discard)
+	c.request.URL.Host = "127.0.0.1:8443"
+	if got := c.localAddress(t.Context()); got != "127.0.0.1" {
+		t.Errorf("address = %q, want 127.0.0.1", got)
+	}
+	// Behind a proxy, this machine may not even be able to look up the hub's name.
+	c.request.URL.Host = "hub.invalid"
+	c.proxy = &url.URL{Scheme: "http", Host: "127.0.0.2:3128"}
+	if got := c.localAddress(t.Context()); got != "127.0.0.1" {
+		t.Errorf("address with a proxy = %q, want 127.0.0.1", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := c.localAddress(ctx); got != "" {
+		t.Errorf("address without an answer = %q, want none", got)
 	}
 }

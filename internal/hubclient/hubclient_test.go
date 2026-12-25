@@ -131,7 +131,7 @@ func run(t *testing.T, answer func(r request) (int, string), test func(t *testin
 	var logged bytes.Buffer
 	synctest.Test(t, func(t *testing.T) {
 		hub := &fakeHub{begin: time.Now(), answer: answer}
-		c := newClient(t, &logged)
+		c := fakeClient(t, &logged)
 		c.http.Transport = hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -152,12 +152,12 @@ func run(t *testing.T, answer func(r request) (int, string), test func(t *testin
 	return logged.String()
 }
 
-func newClient(t *testing.T, logged io.Writer) *Client {
+func fakeClient(t *testing.T, logged io.Writer) *Client {
 	t.Helper()
 	cfg := config.Config{
 		Token: config.NewSecret(token), Hub: "https://hub.example", Name: "fake-db-01", Address: "192.0.2.40",
 	}
-	c, err := New(cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)))
+	c, err := newClient(cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)), http.ProxyURL(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestTemporaryProblems(t *testing.T) {
 func TestWaitsVary(t *testing.T) {
 	seen := map[time.Duration]bool{}
 	for range 20 {
-		c := newClient(t, io.Discard)
+		c := fakeClient(t, io.Discard)
 		seen[c.backoff()] = true
 	}
 	if len(seen) < 2 {
@@ -543,7 +543,7 @@ func TestHangingHub(t *testing.T) {
 func TestHangingHeartbeat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hub := &fakeHub{begin: time.Now(), answer: always(200), beat: func() int { return hang }}
-		c := newClient(t, io.Discard)
+		c := fakeClient(t, io.Discard)
 		c.http.Transport = hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -621,7 +621,7 @@ func TestHeartbeat(t *testing.T) {
 		statuses := []int{204, 500, 401, 200}
 		hub := &fakeHub{begin: time.Now()}
 		hub.beat = func() int { return statuses[len(hub.heartbeats())-1] }
-		c := newClient(t, &logged)
+		c := fakeClient(t, &logged)
 		c.http.Transport = hub
 		c.queue.drop(3)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -661,7 +661,7 @@ func TestHeartbeat(t *testing.T) {
 // These can't happen, but if they ever do, the agent must say so and go on.
 func TestUnwritableEvents(t *testing.T) {
 	var logged bytes.Buffer
-	c := newClient(t, &logged)
+	c := fakeClient(t, &logged)
 	h := protocol.NewHit(time.Now())
 	h.Detail = func() {}
 	c.Report(h)

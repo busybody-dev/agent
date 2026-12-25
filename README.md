@@ -26,8 +26,8 @@ Set it up with a config file or environment variables. See [configuration](docs/
 
 ## What leaves your network
 
-Heartbeats and hits, over outbound HTTPS, to the hub you configure. Nothing else: no telemetry and no
-update checks.
+Heartbeats and hits, over outbound HTTPS, to the hub you configure, directly or through your
+proxy. Nothing else: no telemetry and no update checks.
 
 - **Hits include what was sent to the decoy,** such as attempted passwords, because that's the evidence.
 - **Only the decoys listen.** There is no management port.

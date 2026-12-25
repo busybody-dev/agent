@@ -232,9 +232,10 @@ default.
 **`dropped_hits`** counts hits that never reached the hub, because the queue filled up, the hub refused them,
 or datagrams arrived faster than a `udp` decoy could read them.
 
-**`address`** is the IP address the agent uses to reach the hub, as the agent sees it. Behind NAT, such as
-Docker's default network, that's an internal address, so the `address` setting can replace it with any IP
-address or domain name. The setting changes only this field: `dest` in a hit is always what the agent saw.
+**`address`** is the IP address the agent uses to reach the hub, or the proxy in between, as the agent
+sees it. Behind NAT, such as Docker's default network, that's an internal address, so the `address`
+setting can replace it with any IP address or domain name. The setting changes only this field: `dest` in
+a hit is always what the agent saw.
 
 Heartbeats are sent on their own, never in a batch, so waiting hits can't delay them. A heartbeat that
 fails isn't sent again; the next one replaces it.

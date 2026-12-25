@@ -84,8 +84,22 @@ Each decoy needs its own port, except that a `udp` decoy can share a port number
   scans on any port and ICMP echo requests.
 - **`listener`** only listens on the decoy ports.
 
+## Behind a proxy
+
+If the agent can only reach the hub through a proxy, set the standard variables. They aren't Busybody
+settings, so they have no `BUSYBODY_` in front and don't go in the config file:
+
+- **`HTTPS_PROXY`** is the proxy's address, such as `http://proxy.example.com:3128`. It can start with
+  `http://`, `https://` or `socks5://`, and can contain a username and password.
+- **`NO_PROXY`** lists the addresses to connect to directly, separated by commas.
+
+The connection to the hub stays encrypted all the way, so the proxy can't read the token or the hits. The
+exception is a proxy that decrypts traffic to inspect it. The agent refuses to connect through one, unless you
+trust it by setting `SSL_CERT_FILE` to a file with your organisation's certificate.
+
 ## When something is wrong
 
 The agent checks its settings when it starts. If anything is wrong, such as a misspelled setting or two
 decoys on one port, it lists every problem and doesn't start. That way a typo can't quietly leave you
-without a decoy. The messages never include your token.
+without a decoy. The messages never include your token or your proxy's
+password.

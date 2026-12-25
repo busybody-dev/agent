@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -24,6 +25,7 @@ var (
 // check turns the settings into a Config. Problems never quote a value, because a mistake can put the token
 // in any setting.
 func (c *checker) check(s settings, env map[string]string, hostname func() (string, error)) Config {
+	c.proxy(env)
 	return Config{
 		Token:   NewSecret(c.token(s.token, env)),
 		Hub:     c.hub(s.hub),
@@ -81,6 +83,33 @@ func (c *checker) hub(v *item) string {
 
 func validURLPort(u *url.URL) bool {
 	return !strings.HasSuffix(u.Host, ":") && (u.Port() == "" || parsePort(u.Port()) != 0)
+}
+
+// proxy checks the standard variables for a proxy. Go reads them itself, but it ignores an address it can't
+// read and connects directly, without a word.
+func (c *checker) proxy(env map[string]string) {
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy"} { // Go uses the first one that's set.
+		if value, ok := env[name]; ok {
+			if !validProxy(value) {
+				c.addf(name, "this must be the address of a proxy, such as http://proxy.example.com:3128. It can "+
+					"start with http://, https:// or socks5://")
+			}
+			return
+		}
+	}
+}
+
+func validProxy(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		// Like Go, accept an address without http:// in front.
+		if u, err = url.Parse("http://" + s); err != nil {
+			return false
+		}
+	}
+	// The name of a container can have characters that a domain name can't, so any name will do.
+	return slices.Contains([]string{"http", "https", "socks5", "socks5h"}, u.Scheme) &&
+		u.Hostname() != "" && validURLPort(u) && strings.Trim(u.Path, "/") == ""
 }
 
 func (c *checker) name(v *item, hostname func() (string, error)) string {

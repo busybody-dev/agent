@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -44,8 +46,10 @@ type Client struct {
 	log     *slog.Logger
 	// request is copied for every request. The token is only added to the copy.
 	request *http.Request
-	http    *http.Client
-	queue   *queue
+	// proxy is where the agent connects instead of the hub. It's nil when there is no proxy.
+	proxy *url.URL
+	http  *http.Client
+	queue *queue
 
 	// Hits and heartbeats are sent separately, so each has its own state.
 	hits       state
@@ -54,14 +58,28 @@ type Client struct {
 	failures int
 }
 
-// New returns a client for the hub in cfg. Nothing is sent until Run.
+// New returns a client for the hub in cfg. It connects through a proxy if the standard variables HTTPS_PROXY
+// and NO_PROXY say so. Nothing is sent until Run.
 func New(cfg config.Config, version string, log *slog.Logger) (*Client, error) {
+	return newClient(cfg, version, log, http.ProxyFromEnvironment)
+}
+
+func newClient(cfg config.Config, version string, log *slog.Logger,
+	findProxy func(*http.Request) (*url.URL, error)) (*Client, error) {
 	request, err := http.NewRequest(http.MethodPost, cfg.Hub+path, nil)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "busybody-agent/"+version)
+	proxy, err := findProxy(request)
+	if err != nil {
+		// The error can have the proxy's password in it.
+		return nil, errors.New("the proxy settings can't be used. Check HTTPS_PROXY and NO_PROXY")
+	}
+	if proxy != nil {
+		log.Info("The agent connects to the hub through a proxy.", "proxy", proxy.Host)
+	}
 	return &Client{
 		token:   cfg.Token,
 		name:    cfg.Name,
@@ -69,13 +87,15 @@ func New(cfg config.Config, version string, log *slog.Logger) (*Client, error) {
 		version: version,
 		log:     log,
 		request: request,
+		proxy:   proxy,
 		http: &http.Client{
 			Timeout: requestTimeout,
 			// A redirect could send the token to another address.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			// No proxy, so that the agent only ever connects to the hub. This also leaves HTTP/2 off, which
-			// keeps a stuck request for hits from holding up the heartbeats on the same connection.
+			// This leaves HTTP/2 off, which keeps a stuck request for hits from holding up the heartbeats on the
+			// same connection.
 			Transport: &http.Transport{
+				Proxy:                  http.ProxyURL(proxy),
 				TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 				IdleConnTimeout:        90 * time.Second,
 				MaxResponseHeaderBytes: 64 << 10,
@@ -250,16 +270,16 @@ func (c *Client) sendHeartbeat(ctx context.Context, h protocol.Heartbeat) {
 	}
 }
 
-// localAddress returns the address this machine uses to reach the hub, or nothing if it can't tell. Connecting
-// a UDP socket only picks a route. It sends nothing.
+// localAddress returns the address this machine uses to reach the hub or its proxy, or nothing if it can't
+// tell. Connecting a UDP socket only picks a route. It sends nothing, so the port doesn't matter.
 func (c *Client) localAddress(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	port := c.request.URL.Port()
-	if port == "" {
-		port = "443"
+	to := c.request.URL
+	if c.proxy != nil {
+		to = c.proxy
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(c.request.URL.Hostname(), port))
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(to.Hostname(), "443"))
 	if err != nil {
 		return ""
 	}

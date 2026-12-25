@@ -9,7 +9,8 @@ separate, hosted product.
 
 ## Rules that must not break
 
-1. **Outbound HTTPS only.** The agent sends heartbeats and hits to the configured hub and nothing else.
+1. **Outbound HTTPS only.** The agent sends heartbeats and hits to the configured hub and nothing else,
+   directly or through the proxy the operator set.
    No telemetry, update checks or third-party calls. The only listening ports are decoys: no
    management, metrics or health port.
 2. **Never help an attacker.** No decoy grants a login, runs a command, proxies traffic, or reads or

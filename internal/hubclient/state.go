@@ -49,7 +49,7 @@ func (s *state) failed(a answer) {
 	switch {
 	case a.err != nil:
 		s.log.Error("The hub can't be reached. The agent keeps trying. Check that this machine can connect to "+
-			"the hub, and that the hub setting is right.", "error", a.err)
+			"the hub, directly or through its proxy, and that the hub setting is right.", "error", a.err)
 	case a.kind == rejected:
 		s.log.Error("The hub rejected the token. The agent keeps trying. Copy the token from the hub again, set "+
 			"it, and restart the agent.", "status", a.status)

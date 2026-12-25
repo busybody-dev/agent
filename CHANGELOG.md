@@ -6,6 +6,7 @@ What changed, for the people who run the agent. Newest first.
 
 - The agent can now send hits and heartbeats to the hub. If the hub can't be reached, up to 32 MiB of hits
   wait in memory, and heartbeats say how many were lost.
+- The agent can reach the hub through a proxy. Set the standard `HTTPS_PROXY` and `NO_PROXY` variables.
 - Added the `ssh` decoy. It refuses every login, and reports each username with the password or key that was
   tried. It has the same limits as the `tcp` decoy.
 - Usernames and passwords are in the same `login` field whether they were tried on an `ssh` or an `http` decoy.
