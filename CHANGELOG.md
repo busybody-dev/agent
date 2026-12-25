@@ -4,6 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- The daily check for updates to what the agent is built with now runs at 11:11 UTC.
 - A library with a known vulnerability is now updated and released within a day of its fix, without anyone having to
   notice. The release notes say so when it happens.
 - The [README](README.md) now shows the newest version, and whether the pipeline passes.
