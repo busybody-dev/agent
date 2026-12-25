@@ -14,6 +14,9 @@ const envPrefix = "BUSYBODY_"
 // Service called "busybody" creates BUSYBODY_PORT, BUSYBODY_SERVICE_HOST and so on, which aren't settings.
 var serviceVar = regexp.MustCompile(`_SERVICE_(HOST|PORT)(_.+)?$|_PORT_\d+_(TCP|UDP|SCTP)(_(PROTO|PORT|ADDR))?$`)
 
+// safeVar matches the names of variables that can be in a message. Any other could be a token in the wrong place.
+var safeVar = regexp.MustCompile(`^[A-Z0-9_]+$`)
+
 // envMap turns "NAME=value" strings into a map. An empty variable counts as not set.
 func envMap(environ []string) map[string]string {
 	env := map[string]string{}
@@ -25,7 +28,8 @@ func envMap(environ []string) map[string]string {
 	return env
 }
 
-// parseEnv reads the settings from environment variables.
+// parseEnv reads the settings from environment variables. One that it doesn't know is only a warning, because others
+// can add variables too, such as whoever runs the cluster.
 func (c *checker) parseEnv(env map[string]string) settings {
 	var s settings
 	text := func(to **item) func(item) { return func(v item) { *to = &v } }
@@ -56,6 +60,7 @@ func (c *checker) parseEnv(env map[string]string) settings {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var unknown []string
 	for _, name := range names {
 		setting, ours := strings.CutPrefix(name, envPrefix)
 		if !ours || isServiceVar(name, env[name]) {
@@ -65,8 +70,14 @@ func (c *checker) parseEnv(env map[string]string) settings {
 			handle(item{text: env[name], where: name})
 			continue
 		}
-		c.addf(name, "there is no such setting. Use %s followed by TOKEN, HUB, NAME, ADDRESS, TAGS, MODE or DECOYS",
-			envPrefix)
+		if !safeVar.MatchString(name) {
+			name = envPrefix + "..."
+		}
+		unknown = append(unknown, name)
+	}
+	if unknown != nil {
+		c.warnings = append(c.warnings, "These variables start with "+envPrefix+" but aren't settings, so the agent "+
+			"ignores them: "+strings.Join(unknown, ", ")+". Check them for typos.")
 	}
 	return s
 }

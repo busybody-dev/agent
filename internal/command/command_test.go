@@ -44,7 +44,7 @@ func TestStopsWhenAsked(t *testing.T) {
 	for _, signal := range []os.Signal{syscall.SIGTERM, os.Interrupt} {
 		started, out := io.Pipe()
 		code := make(chan int, 1)
-		environ := []string{"BUSYBODY_TOKEN=" + token, "BUSYBODY_DECOYS=udp:19417", "BUSYBODY_NAME=fake-db-01", "BUSYBODY_HUB=https://127.0.0.1:1"}
+		environ := []string{"BUSYBODY_TOKEN=" + token, "BUSYBODY_DECOYS=udp:19417", "BUSYBODY_NAME=fake-db-01", "BUSYBODY_HUB=https://127.0.0.1:1", "BUSYBODY_TYPO=1"}
 		go func() {
 			code <- Run(nil, environ, "2026.1225.1", out)
 			_ = out.Close()
@@ -81,7 +81,7 @@ func TestStopsWhenAsked(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the agent didn't stop")
 		}
-		for _, want := range []string{"version=2026.1225.1", "name=fake-db-01", "hub=https://127.0.0.1:1", "The agent stopped."} {
+		for _, want := range []string{"version=2026.1225.1", "name=fake-db-01", "hub=https://127.0.0.1:1", "level=WARN", "BUSYBODY_TYPO", "The agent stopped."} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%v: the output doesn't say %q: %s", signal, want, fmt.Sprint(said))
 			}

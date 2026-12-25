@@ -132,6 +132,13 @@ decoys:
 				"BUSYBODY_PORT_80_TCP_ADDR=192.0.2.1", "BUSYBODY_AGENT_PORT_53_UDP_PROTO=udp"},
 			want: defaults,
 		},
+		"unknown variables are only a warning, in a fixed order": {
+			file: minimal, environ: []string{"BUSYBODY_Z=1", "BUSYBODY_PORT=22", "BUSYBODY_DECOY=" + secret, "BUSYBODY_=1", "BUSYBODY_" + secret + "=1"},
+			want: with(func(c *Config) {
+				c.Warnings = []string{"These variables start with BUSYBODY_ but aren't settings, so the agent ignores them: " +
+					"BUSYBODY_, BUSYBODY_DECOY, BUSYBODY_PORT, BUSYBODY_Z, BUSYBODY_.... Check them for typos."}
+			}),
+		},
 		"token from a variable named in the file": {
 			file:    "token: ${MY_TOKEN}\ndecoys: [{ type: ssh, port: 22 }]\n",
 			environ: []string{"MY_TOKEN=" + secret + "\n"}, want: defaults,
@@ -233,12 +240,9 @@ func TestLoadVariableProblems(t *testing.T) {
 		environ []string
 		want    []string
 	}{
-		"misspelled variable": {environ: []string{"BUSYBODY_DECOY=ssh:22"},
-			want: []string{"BUSYBODY_DECOY: there is no such setting"}},
-		"port that isn't from Kubernetes": {environ: []string{"BUSYBODY_PORT=22"},
-			want: []string{"BUSYBODY_PORT: there is no such setting"}},
-		"several, in a fixed order": {environ: []string{"BUSYBODY_Z=1", "BUSYBODY_A=1", "BUSYBODY_MODE=x"},
-			want: []string{"BUSYBODY_A:", "BUSYBODY_Z:", "BUSYBODY_MODE: mode must"}},
+		// The typo is often why something else is wrong.
+		"unknown variables next to a problem": {environ: []string{"BUSYBODY_Z=1", "BUSYBODY_MOD=1", "BUSYBODY_MODE=x"},
+			want: []string{"BUSYBODY_MODE: mode must", "aren't settings, so the agent ignores them: BUSYBODY_MOD, BUSYBODY_Z."}},
 		"empty tag": {environ: []string{"BUSYBODY_TAGS=a,,b"}, want: []string{"BUSYBODY_TAGS, entry 2: there is an empty tag"}},
 		"decoys": {environ: []string{"BUSYBODY_DECOYS=ssh,:22,ssh:22:23,tcp:65536,tcp:-1,tcp:5,http:5,"},
 			want: []string{"entry 1: a decoy's port", "entry 2: a decoy's type", "entry 3: a decoy's port",

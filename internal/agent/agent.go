@@ -53,7 +53,10 @@ func run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 	log.Info("The agent is starting.", "version", version, "name", cfg.Name, "hub", cfg.Hub)
 
-	a := &agent{cfg: cfg, started: time.Now(), packets: &packetMode{log: log}}
+	a := &agent{cfg: cfg, started: time.Now(), packets: &packetMode{log: log}, warnings: cfg.Warnings}
+	for _, warning := range cfg.Warnings {
+		log.Warn(warning)
+	}
 	if socket, err := health.Listen(parts.healthAddress); err != nil {
 		a.warnings = append(a.warnings, "The healthcheck command doesn't work for this agent: "+decoy.Reason(err))
 		log.Error("The healthcheck command doesn't work for this agent. Everything else does. Check that no other "+

@@ -55,6 +55,8 @@ type Config struct {
 	Tags    []string
 	Mode    Mode
 	Decoys  []Decoy
+	// Warnings are problems that don't stop the agent, in plain language.
+	Warnings []string
 }
 
 // Error lists everything wrong with the settings, so they can all be fixed in one go. It never contains
@@ -91,7 +93,9 @@ func Load(path string, environ []string, hostname func() (string, error)) (Confi
 	s.override(c.parseEnv(env))
 
 	cfg := c.check(s, env, hostname)
+	cfg.Warnings = c.warnings
 	if len(c.problems) > 0 {
+		c.problems = append(c.problems, c.warnings...) // A typo can be the reason that something else is missing.
 		if missing {
 			c.problems = append(c.problems, "there is no config file at "+path+
 				", so only environment variables were used")
@@ -144,6 +148,7 @@ func (s *settings) override(by settings) {
 // checker collects problems instead of stopping at the first one.
 type checker struct {
 	problems []string
+	warnings []string
 }
 
 func (c *checker) addf(where, format string, args ...any) {

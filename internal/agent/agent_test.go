@@ -364,8 +364,8 @@ func TestHealthcheckAddressInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = socket.Close() }()
-	beat := firstHeartbeat(t, config.Config{})
-	if want := []string{"The healthcheck command doesn't work for this agent: address in use"}; !reflect.DeepEqual(beat.Warnings, want) {
+	beat := firstHeartbeat(t, config.Config{Warnings: []string{"a typo"}})
+	if want := []string{"a typo", "The healthcheck command doesn't work for this agent: address in use"}; !reflect.DeepEqual(beat.Warnings, want) {
 		t.Errorf("warnings = %q, want %q", beat.Warnings, want)
 	}
 }

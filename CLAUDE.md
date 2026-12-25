@@ -31,8 +31,9 @@ separate, hosted product.
 - Settings can come from a config file or environment variables. The options will change over time, so
   the reference belongs in `docs/configuration.md`, not here.
 - Every setting has a variable named `BUSYBODY_` plus the setting's name. The variable wins over the file.
-- A wrong or unknown setting stops the agent at startup, with every problem listed at once. A typo must
-  never quietly leave a decoy out.
+- A wrong setting, or an unknown one in the config file, stops the agent at startup, with every problem listed at
+  once. An unknown `BUSYBODY_` variable is only a warning, in the log and every heartbeat, because others can add
+  variables to the agent's environment. A typo must never quietly leave a decoy out.
 - The Busybody hub is the default. Someone using it only sets a token; `hub` is needed only to send hits
   to a different receiver, which must work exactly the same way.
 - Config lives with the agent. The hub shows what the agent reports; it doesn't push config.

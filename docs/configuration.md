@@ -126,10 +126,13 @@ An agent that notices it's stuck also exits by itself, with exit code 1. Let Doc
 
 ## When something is wrong
 
-The agent checks its settings when it starts. If anything is wrong, such as a misspelled setting or two
-decoys on one port, it lists every problem and doesn't start. That way a typo can't quietly leave you
-without a decoy. The messages never include your token or your proxy's
-password.
+The agent checks its settings when it starts. If anything is wrong, such as a misspelled name in the config file
+or two decoys on one port, it lists every problem and doesn't start. That way a typo can't quietly leave you
+without a decoy. The messages never include your token or your proxy's password.
+
+A variable that starts with `BUSYBODY_` but isn't a setting doesn't stop the agent, because something else may have
+added it. The log and every heartbeat name it, so check them if a variable seems to do nothing. The variables that
+Kubernetes adds for services are ignored without a warning.
 
 If a decoy can't open its port, for example because another program uses it, the other decoys keep running.
 The log and every heartbeat say which decoy failed and why, and the agent tries again every 30 seconds.

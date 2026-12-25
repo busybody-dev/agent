@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- A variable that starts with `BUSYBODY_` but isn't a setting no longer stops the agent. The log and the heartbeats
+  warn about it instead, in case it's a typo. A wrong name in the config file still stops the agent.
 - Added [install instructions](docs/install.md) for Docker, Docker Compose and Kubernetes. Every release now runs
   these examples first, so they keep working.
 - The agent is now released as an image, `ghcr.io/busybody-dev/agent`. It doesn't run as root, and works with a
