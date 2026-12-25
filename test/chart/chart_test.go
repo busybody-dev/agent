@@ -209,7 +209,7 @@ var every = map[string]struct{ value, kind, path, want string }{
 	"service.type":        {`LoadBalancer`, "Service", "spec.type", `LoadBalancer`},
 	"service.annotations": {`{a: b}`, "Service", "metadata.annotations", ``},
 	"image.repository":    {`example.com/a`, "Deployment", container + "image", `example.com/a:0.0.0`},
-	"image.tag":           {`"2026.1225.1"`, "Deployment", container + "image", `ghcr.io/busybody-dev/agent:2026.1225.1`},
+	"image.tag":           {`"2026.1225.1@sha256:0123"`, "Deployment", container + "image", `ghcr.io/busybody-dev/agent:2026.1225.1@sha256:0123`},
 	"image.pullPolicy":    {`Always`, "Deployment", container + "imagePullPolicy", `Always`},
 }
 
