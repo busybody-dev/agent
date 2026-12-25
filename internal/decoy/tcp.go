@@ -93,6 +93,9 @@ func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit)) error {
 	}
 }
 
+// Dropped implements Decoy. TCP waits for the decoy, so nothing is lost.
+func (d *TCP) Dropped() (int, error) { return 0, nil }
+
 // Conn is a connection to a decoy. Everything read from it is recorded. It's safe to use from several
 // goroutines at once.
 type Conn struct {

@@ -615,3 +615,9 @@ func TestNothingIsReportedAfterTheEnd(t *testing.T) {
 		t.Errorf("%d hits, want only the one for the connection", hits)
 	}
 }
+
+func TestTCPDropsNothing(t *testing.T) {
+	if n, err := (&TCP{}).Dropped(); n != 0 || err != nil {
+		t.Errorf("Dropped() = %d, %v; want 0", n, err)
+	}
+}

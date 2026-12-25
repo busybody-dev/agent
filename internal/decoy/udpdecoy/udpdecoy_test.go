@@ -158,6 +158,72 @@ func TestOneHitPerDatagram(t *testing.T) {
 	_ = stop()
 }
 
+// The operating system drops datagrams that arrive faster than they're read. They must be counted, and only
+// for the port they were sent to.
+func TestDropped(t *testing.T) {
+	flooded, err := Listen(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := Listen(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := dial(t, "127.0.0.1", fmt.Sprint(flooded.port))
+	const count = 5000
+	for range count { // Nothing reads them yet.
+		send(t, conn, []byte("x"))
+	}
+	if n, err := quiet.Dropped(); n != 0 || err != nil {
+		t.Errorf("the other decoy dropped %d, %v; want 0", n, err)
+	}
+	dropped, err := flooded.Dropped()
+	if dropped == 0 || err != nil {
+		t.Errorf("Dropped() = %d, %v; want some", dropped, err)
+	}
+
+	recorded := make(chan struct{}, count)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- flooded.Serve(ctx, func(protocol.Hit) { recorded <- struct{}{} }) }()
+	for range count - dropped {
+		select {
+		case <-recorded:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("recorded fewer than %d hits, but %d of %d were dropped", count-dropped, dropped, count)
+		}
+	}
+	cancel()
+	<-done
+	if len(recorded) != 0 {
+		t.Errorf("%d more hits than sent", len(recorded))
+	}
+	if _, err := flooded.Dropped(); err == nil {
+		t.Error("no error for a closed port")
+	}
+	_ = quiet.conn.Close()
+}
+
+func TestDroppedErrors(t *testing.T) {
+	broken := errors.New("broken")
+	if _, err := (&Decoy{conn: &fakeConn{socketErr: broken}}).Dropped(); !errors.Is(err, broken) {
+		t.Errorf("Dropped() = %v, want %v", err, broken)
+	}
+	// A pipe isn't a socket, so the operating system refuses the question.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = errors.Join(r.Close(), w.Close()) }()
+	pipe, err := r.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Decoy{conn: &fakeConn{socket: pipe}}).Dropped(); !errors.Is(err, syscall.ENOTSOCK) {
+		t.Errorf("Dropped() = %v, want %v", err, syscall.ENOTSOCK)
+	}
+}
+
 func TestListenOnATakenPort(t *testing.T) {
 	taken, err := net.ListenPacket("udp", ":0")
 	if err != nil {
@@ -258,6 +324,9 @@ type fakeConn struct {
 	close  func()
 	// beforeRead runs just before a datagram is handed out, if set.
 	beforeRead func()
+
+	socket    syscall.RawConn
+	socketErr error
 }
 
 func newFakeConn() *fakeConn {
@@ -280,6 +349,8 @@ func (c *fakeConn) ReadMsgUDPAddrPort(data, _ []byte) (int, int, int, netip.Addr
 		return 0, 0, 0, netip.AddrPort{}, net.ErrClosed
 	}
 }
+
+func (c *fakeConn) SyscallConn() (syscall.RawConn, error) { return c.socket, c.socketErr }
 
 func (c *fakeConn) Close() error {
 	c.close()

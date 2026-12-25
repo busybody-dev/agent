@@ -16,6 +16,10 @@ type Decoy interface {
 	// had sent, and returns nil. It returns an error only if the port stops working before that. It calls
 	// report from several goroutines at once, and report must not block.
 	Serve(ctx context.Context, report func(protocol.Hit)) error
+
+	// Dropped returns how many hits were lost since the start, because they arrived faster than the decoy
+	// could read them. It's an error if the operating system can't say.
+	Dropped() (int, error)
 }
 
 // Reason says in a few words why a port couldn't be opened, for the heartbeat.

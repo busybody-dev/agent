@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/busybody-dev/agent/internal/decoy"
 	"github.com/busybody-dev/agent/internal/protocol"
@@ -26,6 +27,7 @@ var _ decoy.Decoy = (*Decoy)(nil)
 // packetConn is the part of net.UDPConn a decoy uses. It has no way to send, so a decoy can't reply.
 type packetConn interface {
 	ReadMsgUDPAddrPort(data, control []byte) (n, controlN, flags int, from netip.AddrPort, err error)
+	SyscallConn() (syscall.RawConn, error)
 	Close() error
 }
 
@@ -63,6 +65,28 @@ func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
 			retry.Wait(ctx)
 		}
 	}
+}
+
+// Dropped implements decoy.Decoy. The operating system keeps a limited number of datagrams for each port until
+// the decoy reads them. It drops the rest, and counts them for each port separately.
+func (d *Decoy) Dropped() (int, error) {
+	socket, err := d.conn.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	// The kernel fills in struct sk_meminfo, an array of numbers. The last one needed here is SK_MEMINFO_DROPS.
+	const soMeminfo, drops = 55, 8
+	var info [drops + 1]uint32
+	size := uint32(unsafe.Sizeof(info))
+	var errno syscall.Errno
+	err = socket.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.SOL_SOCKET, soMeminfo,
+			uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)), 0)
+	})
+	if err == nil && errno != 0 {
+		err = os.NewSyscallError("getsockopt", errno)
+	}
+	return int(info[drops]), err
 }
 
 func (d *Decoy) hit(from netip.AddrPort, to netip.Addr, data []byte) protocol.Hit {

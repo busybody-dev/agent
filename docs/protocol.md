@@ -226,8 +226,11 @@ default.
 | `address`      | Where to find the agent: an IP address or a domain name. See below                    |
 | `tags`         | Tags from the config, for rules to match on                                           |
 | `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`     |
-| `dropped_hits` | Hits lost since the agent started, because the queue filled up or the hub refused them |
+| `dropped_hits` | Hits lost since the agent started. See below                                          |
 | `warnings`     | Problems that need someone's attention, in plain language                             |
+
+**`dropped_hits`** counts hits that never reached the hub, because the queue filled up, the hub refused them,
+or datagrams arrived faster than a `udp` decoy could read them.
 
 **`address`** is the IP address the agent uses to reach the hub, as the agent sees it. Behind NAT, such as
 Docker's default network, that's an internal address, so the `address` setting can replace it with any IP
@@ -252,8 +255,8 @@ The agent looks only at the status code and `Retry-After`, and ignores the body.
 A batch is accepted or refused as a whole. Without `Retry-After`, `429` and `503` are treated as
 temporary problems.
 
-Hits wait in a limited queue in memory. When it's full, the oldest are dropped and counted in
-`dropped_hits`. Restarting the agent empties the queue.
+Hits wait in a queue in memory, of at most 32 MiB. When it's full, the oldest are dropped and counted in
+`dropped_hits`. When the agent stops, it tries for up to 5 seconds to send what's left. The rest is lost.
 
 ## Writing a receiver
 

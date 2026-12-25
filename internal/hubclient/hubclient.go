@@ -1,0 +1,316 @@
+package hubclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/busybody-dev/agent/internal/config"
+	"github.com/busybody-dev/agent/internal/protocol"
+)
+
+// These are all part of the protocol. See docs/protocol.md.
+const (
+	path           = "/v1/events"
+	maxBody        = 1 << 20
+	requestTimeout = 10 * time.Second
+	heartbeatEvery = 60 * time.Second
+	// The wait after a temporary problem starts at firstRetry and doubles up to maxRetry.
+	firstRetry = time.Second
+	maxRetry   = 60 * time.Second
+	// rejectedRetry is the wait after the hub rejects the token.
+	rejectedRetry = 60 * time.Second
+	// maxRetryAfter is the longest wait a hub can ask for.
+	maxRetryAfter = 5 * time.Minute
+	// flushTime is how long the agent keeps trying to send the last hits when it stops.
+	flushTime = 5 * time.Second
+)
+
+// Client sends hits and heartbeats to the hub.
+type Client struct {
+	token   config.Secret
+	name    string
+	address string
+	version string
+	log     *slog.Logger
+	// request is copied for every request. The token is only added to the copy.
+	request *http.Request
+	http    *http.Client
+	queue   *queue
+
+	// Hits and heartbeats are sent separately, so each has its own state.
+	hits       state
+	heartbeats state
+	// failures counts the temporary problems since hits last got through.
+	failures int
+}
+
+// New returns a client for the hub in cfg. Nothing is sent until Run.
+func New(cfg config.Config, version string, log *slog.Logger) (*Client, error) {
+	request, err := http.NewRequest(http.MethodPost, cfg.Hub+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "busybody-agent/"+version)
+	return &Client{
+		token:   cfg.Token,
+		name:    cfg.Name,
+		address: cfg.Address,
+		version: version,
+		log:     log,
+		request: request,
+		http: &http.Client{
+			Timeout: requestTimeout,
+			// A redirect could send the token to another address.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			// No proxy, so that the agent only ever connects to the hub. This also leaves HTTP/2 off, which
+			// keeps a stuck request for hits from holding up the heartbeats on the same connection.
+			Transport: &http.Transport{
+				TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+				IdleConnTimeout:        90 * time.Second,
+				MaxResponseHeaderBytes: 64 << 10,
+				DisableCompression:     true,
+			},
+		},
+		queue:      newQueue(),
+		hits:       state{log: log.With("sending", "hits")},
+		heartbeats: state{log: log.With("sending", "heartbeats")},
+	}, nil
+}
+
+// Report queues a hit to be sent. It never waits for the hub, and is safe to use from several goroutines at
+// once.
+func (c *Client) Report(hit protocol.Hit) {
+	hit.Agent = c.name
+	data, err := json.Marshal(hit)
+	if err != nil {
+		c.queue.drop(1)
+		c.log.Error("A hit was lost, because it can't be written as JSON. Please report this bug.", "hit", hit.ID)
+		return
+	}
+	c.warnIfFull(c.queue.add(item{id: hit.ID, data: data}))
+}
+
+func (c *Client) warnIfFull(full bool) {
+	if full {
+		c.log.Error("Too many hits are waiting for the hub, so the oldest are being dropped. " +
+			"The next heartbeat that gets through says how many.")
+	}
+}
+
+// Run sends hits as they're reported, and a heartbeat now and every minute. heartbeat supplies what the client
+// doesn't know. When ctx is done, Run tries for a few seconds to send the hits that are left, and returns. Stop
+// the decoys first, so that their last hits are included.
+func (c *Client) Run(ctx context.Context, heartbeat func() protocol.Heartbeat) {
+	var running sync.WaitGroup
+	defer running.Wait()
+	running.Go(func() { c.sendHeartbeats(ctx, heartbeat) })
+	c.sendHits(ctx)
+	c.flush(ctx)
+}
+
+func (c *Client) sendHits(ctx context.Context) {
+	for {
+		batch := c.queue.take()
+		if len(batch) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.queue.wake:
+				continue
+			}
+		}
+		rest, wait := c.deliver(ctx, batch)
+		c.warnIfFull(c.queue.putBack(rest))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// flush makes one last attempt to send what's left. It doesn't wait and try again, because whatever stops the
+// agent won't wait long either.
+func (c *Client) flush(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTime)
+	defer cancel()
+	for wait := time.Duration(0); wait == 0; {
+		batch := c.queue.take()
+		if len(batch) == 0 {
+			return
+		}
+		var rest []item
+		rest, wait = c.deliver(ctx, batch)
+		c.queue.putBack(rest)
+	}
+	waiting, _ := c.queue.counts()
+	c.log.Error("The agent stopped before every hit was sent. The rest are lost.", "hits", waiting)
+}
+
+// deliver sends hits. It returns the ones that still have to be sent, and how long to wait before that.
+func (c *Client) deliver(ctx context.Context, batch []item) (rest []item, wait time.Duration) {
+	answer := c.post(ctx, body(batch))
+	switch answer.kind {
+	case accepted:
+		c.hits.ok()
+		c.failures = 0
+		return nil, 0
+	case refused:
+		if len(batch) == 1 {
+			c.queue.drop(1)
+			c.log.Error("The hub refused a hit, so it was dropped.", "hit", batch[0].id, "status", answer.status)
+			return nil, 0
+		}
+		// The hub accepts or refuses a batch as a whole. Split it until only what it refuses is left.
+		half := len(batch) / 2
+		rest, wait = c.deliver(ctx, batch[:half])
+		if wait > 0 {
+			return append(rest, batch[half:]...), wait
+		}
+		return c.deliver(ctx, batch[half:])
+	case rejected:
+		wait = rejectedRetry
+	case slowDown:
+		wait = answer.retryAfter
+	default:
+		wait = c.backoff()
+	}
+	if ctx.Err() == nil {
+		c.hits.failed(answer)
+	}
+	return batch, wait
+}
+
+// backoff returns the wait after a temporary problem. The random part keeps many agents from coming back at
+// the same moment after an outage.
+func (c *Client) backoff() time.Duration {
+	wait := min(firstRetry<<min(c.failures, 10), maxRetry)
+	c.failures++
+	return min(time.Duration(float64(wait)*(0.8+0.4*rand.Float64())), maxRetry)
+}
+
+// body joins hits into the body of a request: a single event, or a list of them.
+func body(batch []item) []byte {
+	if len(batch) == 1 {
+		return batch[0].data
+	}
+	data := make([][]byte, len(batch))
+	for i := range batch {
+		data[i] = batch[i].data
+	}
+	return append(append([]byte("["), bytes.Join(data, []byte(","))...), ']')
+}
+
+func (c *Client) sendHeartbeats(ctx context.Context, heartbeat func() protocol.Heartbeat) {
+	ticker := time.NewTicker(heartbeatEvery)
+	defer ticker.Stop()
+	for {
+		c.sendHeartbeat(ctx, heartbeat())
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// sendHeartbeat sends one heartbeat. If that fails, the next one replaces it.
+func (c *Client) sendHeartbeat(ctx context.Context, h protocol.Heartbeat) {
+	h.Agent = c.name
+	h.Version = c.version
+	h.Address = c.address
+	if h.Address == "" {
+		h.Address = c.localAddress(ctx)
+	}
+	_, dropped := c.queue.counts()
+	h.DroppedHits += dropped
+
+	data, err := json.Marshal(h)
+	if err != nil {
+		c.log.Error("A heartbeat can't be written as JSON. Please report this bug.")
+		return
+	}
+	answer := c.post(ctx, data)
+	switch {
+	case answer.kind == accepted:
+		c.heartbeats.ok()
+	case ctx.Err() == nil:
+		c.heartbeats.failed(answer)
+	}
+}
+
+// localAddress returns the address this machine uses to reach the hub, or nothing if it can't tell. Connecting
+// a UDP socket only picks a route. It sends nothing.
+func (c *Client) localAddress(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	port := c.request.URL.Port()
+	if port == "" {
+		port = "443"
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(c.request.URL.Hostname(), port))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap().WithZone("").String()
+}
+
+// post makes one request. It never reads the body of the answer.
+func (c *Client) post(ctx context.Context, data []byte) answer {
+	request := c.request.Clone(ctx)
+	request.Header.Set("Authorization", "Bearer "+c.token.Reveal())
+	request.Body = io.NopCloser(bytes.NewReader(data))
+	request.ContentLength = int64(len(data))
+	response, err := c.http.Do(request)
+	if err != nil {
+		return answer{kind: temporary, err: err}
+	}
+	_ = response.Body.Close()
+	return classify(response.StatusCode, response.Header.Get("Retry-After"), time.Now())
+}
+
+// classify decides what an answer means.
+func classify(status int, retryAfter string, now time.Time) answer {
+	a := answer{status: status, kind: temporary}
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusRequestEntityTooLarge:
+		a.kind = refused
+	case http.StatusUnauthorized, http.StatusForbidden:
+		a.kind = rejected
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		if wait, ok := parseRetryAfter(retryAfter, now); ok {
+			a.kind, a.retryAfter = slowDown, wait
+		}
+	default:
+		if status >= 200 && status <= 299 {
+			a.kind = accepted
+		}
+	}
+	return a
+}
+
+// parseRetryAfter reads a Retry-After header, which holds a number of seconds or a date. The result is at
+// least firstRetry, so that a hub can't make the agent send without a pause.
+func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	var wait time.Duration
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		wait = time.Duration(seconds) * time.Second
+	} else if date, err := http.ParseTime(value); err == nil {
+		wait = date.Sub(now)
+	} else {
+		return 0, false
+	}
+	return min(max(wait, firstRetry), maxRetryAfter), true
+}
