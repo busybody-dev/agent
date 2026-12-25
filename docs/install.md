@@ -207,8 +207,14 @@ kubectl logs deployment/fake-db-01
 
 With Helm, add `--namespace decoys` to the last one.
 
-Then touch a decoy from another machine, for example with `ssh test@<its address>`. The hit appears in the hub
-within a few seconds.
+Then touch a decoy from another machine. The hits appear in the hub within a few seconds:
+
+- **Log in** with `ssh -o PubkeyAuthentication=no test@<its address>` and a made-up password. Without that option,
+  `ssh` offers your own public keys first, and the decoy reports those too.
+- **Scan a port** with `sudo nmap -Pn -sS -p 22 <its address>`. This needs packet mode.
+
+With Docker's default network, a test on the machine itself looks different. A login through `localhost` shows Docker's
+internal address as the source, and a scan of `localhost` never reaches the agent.
 
 ## Update
 
