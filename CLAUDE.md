@@ -122,8 +122,9 @@ One pipeline runs on every push and every pull request. Each stage starts only i
 2. **Build:** build the image.
 3. **Test the image end to end:** run the built image read-only against a fake hub, once with `NET_RAW`
    and once without. Touch every decoy type from another container, scan it, and check that each hit and
-   heartbeat arrives as `docs/protocol.md` describes. Also run every example in the docs, so none is left behind.
-   No image is released until this passes.
+   heartbeat arrives as `docs/protocol.md` describes. Every example in the docs is tested the
+   same way: it has to work as written, and one without a test fails the stage. No image is released until this
+   passes.
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
 
