@@ -42,7 +42,7 @@ var limits = map[string][]sentence{
 		{protocolDoc, "If the first attempt takes longer than [seconds],"},
 	},
 	"decoy.maxDuration": {{configDoc, "They close a connection after [seconds],"}},
-	"decoy.maxConns":    {{configDoc, "Each one keeps at most [value] connections open at once."}},
+	"decoy.MaxConns":    {{configDoc, "Each one keeps at most [value] connections open at once,"}},
 	"protocol.MaxCapture": {
 		{protocolDoc, "Those bytes, up to the first [KiB]."},
 		{configDoc, "once it has sent more than the [KiB] a hit can hold."},
@@ -76,7 +76,7 @@ var undocumented = []string{
 	// The message about a wrong setting says these.
 	"config.maxName", "config.maxTag",
 	"config.settingNames", "config.hidden",
-	"agent.stopTime",
+	"agent.stopTime", "agent.ownFiles", "agent.decoyFiles",
 	"decoy.firstDelay", "decoy.maxDelay", "httpdecoy.reply",
 	"health.answerTime", "health.healthy", "health.interval", "health.maxMessage", "health.retryTime", "health.spare",
 	"hubclient.hitsPart", "hubclient.heartbeatsPart", "hubclient.idleTime", "hubclient.itemOverhead",

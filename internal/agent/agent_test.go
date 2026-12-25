@@ -94,8 +94,13 @@ func place(t *testing.T) string { return fmt.Sprintf("@%s %d", t.Name(), os.Getp
 // runHere runs an agent that answers the healthcheck command in a place of its own, because the tests of other
 // packages run agents at the same time.
 func runHere(ctx context.Context, t *testing.T, cfg config.Config, logged io.Writer) error {
+	return runWith(ctx, t, cfg, logged, 20000)
+}
+
+// runWith is runHere for an agent that can open this many files.
+func runWith(ctx context.Context, t *testing.T, cfg config.Config, logged io.Writer, files uint64) error {
 	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)),
-		parts{health.NewMonitor(), place(t), stopTime, openPackets})
+		parts{health.NewMonitor(), place(t), stopTime, openPackets, files})
 }
 
 func local(port uint16) string { return fmt.Sprint("127.0.0.1:", port) }
@@ -343,7 +348,7 @@ func TestStuckAgent(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), parts{monitor, place(t), 200 * time.Millisecond, openPackets})
+				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), parts{monitor, place(t), 200 * time.Millisecond, openPackets, 20000})
 			}()
 			select {
 			case err := <-done:
@@ -373,6 +378,12 @@ func TestHealthcheckAddressInUse(t *testing.T) {
 // firstHeartbeat runs an agent until its first heartbeat, and returns that.
 func firstHeartbeat(t *testing.T, cfg config.Config) protocol.Heartbeat {
 	t.Helper()
+	return firstHeartbeatWith(t, cfg, 20000)
+}
+
+// firstHeartbeatWith is firstHeartbeat for an agent that can open this many files.
+func firstHeartbeatWith(t *testing.T, cfg config.Config, files uint64) protocol.Heartbeat {
+	t.Helper()
 	beats := make(chan protocol.Heartbeat, 10)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var beat protocol.Heartbeat
@@ -386,7 +397,7 @@ func firstHeartbeat(t *testing.T, cfg config.Config) protocol.Heartbeat {
 	defer stop()
 	logged := &safeBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- runHere(ctx, t, cfg, logged) }()
+	go func() { done <- runWith(ctx, t, cfg, logged, files) }()
 	var beat protocol.Heartbeat
 	select {
 	case beat = <-beats:
@@ -403,7 +414,7 @@ func firstHeartbeat(t *testing.T, cfg config.Config) protocol.Heartbeat {
 // Every type that can be configured must exist, or the agent would crash at startup.
 func TestEveryDecoyTypeCanBeOpened(t *testing.T) {
 	for _, typ := range []config.DecoyType{config.SSH, config.TCP, config.UDP, config.HTTP} {
-		s := newSupervisor(config.Decoy{Type: typ, Port: freePort(t)}, listeners[typ], slog.New(slog.DiscardHandler))
+		s := newSupervisor(config.Decoy{Type: typ, Port: freePort(t)}, listeners[typ], decoy.MaxConns, slog.New(slog.DiscardHandler))
 		s.open()
 		if status, _, _ := s.status(); status.Status != "listening" || status.Type != string(typ) {
 			t.Errorf("%s: %+v", typ, status)

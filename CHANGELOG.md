@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Fixed: with a low limit on open files, many connections at once could keep the agent from sending hits to the hub until
+  some of them closed. It now always keeps some files free for itself, and shares the rest among the decoys. If the limit
+  is far too low, the log and the heartbeats say so.
 - [Install](docs/install.md#sizing) now says how much CPU, memory and disk an agent needs.
 - [Install](docs/install.md#kubernetes-with-helm) now says how to make the Helm chart always install the same image, by
   its digest.

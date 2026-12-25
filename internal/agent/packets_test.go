@@ -143,7 +143,7 @@ func TestPacketHitsReachTheHub(t *testing.T) {
 	cfg := config.Config{Token: config.NewSecret(token), Hub: hub.URL, Mode: config.ModeAuto}
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), parts{health.NewMonitor(), place(t), stopTime, open})
+		done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), parts{health.NewMonitor(), place(t), stopTime, open, 20000})
 	}()
 	timeout := time.After(10 * time.Second)
 	for found := false; !found; {
