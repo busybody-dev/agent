@@ -83,7 +83,7 @@ Each decoy needs its own port, except that a `udp` decoy can share a port number
 ## Mode
 
 - **`auto`** listens on the decoy ports. If the agent has the `NET_RAW` capability, it also turns on packet
-  mode, which catches SYN scans on any port and ICMP echo requests.
+  mode, which catches SYN, FIN, NULL and Xmas scans on any port, and ICMP echo requests.
 - **`listener`** only listens on the decoy ports.
 
 Without `NET_RAW`, `auto` works like `listener`. That's normal, for example in restricted Kubernetes
@@ -93,6 +93,10 @@ Packet mode reports every new TCP connection to the machine, not only those to d
 network of its own, as Docker and Kubernetes do by default. If it shares one with real services, it reports
 everyone who uses them. It ignores what the machine sends to itself, such as a connection to a proxy on the
 same machine. The decoys do report those.
+
+FIN, NULL and Xmas scans only reach an agent that has [an address of its own](install.md#an-address-of-its-own). Docker
+doesn't pass them on through published ports, and a Kubernetes service may not either. Scans of the pod's own address do
+arrive. ACK scans aren't reported, because their packets look like part of a normal connection.
 
 ## Behind a proxy
 

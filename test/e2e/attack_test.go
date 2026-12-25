@@ -21,7 +21,7 @@ import (
 
 // The test starts its own binary in other containers, to do these jobs there.
 func TestMain(m *testing.M) {
-	jobs := map[string]func(string) error{"": nil, "attack": attack, "ssh": attackSSH, "ports": ports, "hold": hold}
+	jobs := map[string]func(string) error{"": nil, "attack": attack, "scan": scan, "ssh": attackSSH, "ports": ports, "hold": hold}
 	job, known := jobs[os.Getenv("JOB")]
 	switch {
 	case !known:
@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 }
 
 const (
-	scanFrom = 40000 // The source port of the SYN scan.
+	scanFrom = 40000 // The source port of the scans.
 	noDecoy  = 3389
 	onlyUDP  = 161 // This port has a udp decoy, but nothing on TCP.
 	window   = 1024
@@ -100,27 +100,36 @@ func attackSSH(target string) error {
 	return nil
 }
 
-// scan does what "nmap -sS" does: it sends a SYN, and never finishes the connection.
+// The TCP flags that each kind of scan sends.
+const (
+	synScan  = 0x02 // nmap -sS
+	finScan  = 0x01 // nmap -sF
+	nullScan = 0    // nmap -sN
+	xmasScan = 0x29 // nmap -sX
+)
+
+// scan does what nmap does: it sends a SYN and never finishes the connection, or sends packets that no connection has.
 func scan(target string) error {
 	conn, err := net.Dial("ip4:6", target)
 	if err != nil {
 		return err
 	}
-	for _, port := range []uint16{noDecoy, onlyUDP, 5432} {
-		_, err = conn.Write(syn(conn.LocalAddr().String(), target, port))
-		if err != nil {
-			return err
+	for _, flags := range []byte{synScan, finScan, nullScan, xmasScan} {
+		for _, port := range []uint16{noDecoy, onlyUDP, 5432} {
+			if _, err := conn.Write(segment(conn.LocalAddr().String(), target, port, flags)); err != nil {
+				return err
+			}
 		}
 	}
 	return conn.Close()
 }
 
-// syn returns a TCP SYN with its checksum.
-func syn(from, to string, port uint16) []byte {
+// segment returns a TCP packet without data, with its checksum.
+func segment(from, to string, port uint16, flags byte) []byte {
 	header := make([]byte, 20)
 	binary.BigEndian.PutUint16(header, scanFrom)
 	binary.BigEndian.PutUint16(header[2:], port)
-	header[12], header[13] = 5<<4, 0x02
+	header[12], header[13] = 5<<4, flags
 	binary.BigEndian.PutUint16(header[14:], window)
 	// The checksum also covers the addresses, the protocol and the length.
 	sum := append(netip.MustParseAddr(from).AsSlice(), netip.MustParseAddr(to).AsSlice()...)

@@ -204,9 +204,12 @@ func wantedHits(packetMode bool) []string {
 	}
 	if packetMode {
 		want = append(want,
-			"packet tcp 22 ssh claimed", "packet tcp 5432 tcp claimed", "packet tcp 8080 http claimed", // The connections.
-			"packet tcp 3389 - claimed scan", "packet tcp 161 - claimed scan", "packet tcp 5432 tcp claimed scan",
-			"packet icmp 0 - claimed count=1", "packet icmp 0 - claimed count=2")
+			"packet tcp 22 ssh claimed", "packet tcp 5432 tcp claimed", "packet tcp 8080 http claimed") // The connections.
+		for _, flags := range []string{"", " flags=[fin]", " flags=[]", " flags=[fin psh urg]"} { // The scans.
+			want = append(want, "packet tcp 3389 - claimed scan"+flags, "packet tcp 161 - claimed scan"+flags,
+				"packet tcp 5432 tcp claimed scan"+flags)
+		}
+		want = append(want, "packet icmp 0 - claimed count=1", "packet icmp 0 - claimed count=2")
 	}
 	return want
 }
@@ -236,10 +239,13 @@ func checkHits(t *testing.T, hits []event, want []string, from, to string) {
 			}
 			if h.Dest.Proto == "icmp" {
 				s += fmt.Sprint(" count=", d["count"])
-			} else if d["bytes_in"] != 0. || (d["window"] == float64(window)) != (h.Source.Port == scanFrom) {
-				t.Errorf("wrong SYN: %+v", h)
+			} else if (d["bytes_in"] == 0.) != (d["flags"] == nil) || (d["window"] == float64(window)) != (h.Source.Port == scanFrom) {
+				t.Errorf("wrong TCP packet: %+v", h)
 			} else if h.Source.Port == scanFrom {
 				s += " scan"
+				if d["flags"] != nil {
+					s += fmt.Sprint(" flags=", d["flags"])
+				}
 			}
 		} else if d["login"] != nil {
 			login, _ := json.Marshal(d["login"])
@@ -260,6 +266,24 @@ func checkHits(t *testing.T, hits []event, want []string, from, to string) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("hits:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// Docker passes a SYN on through a published port, but not the packets of other scans, because they belong to no
+// connection. If that changes, the docs have to change too.
+func TestPublishedPorts(t *testing.T) {
+	docsSay(t, "It doesn't see FIN, NULL and Xmas scans at all,\nbecause Docker doesn't pass them on.")
+	n := newNetwork(t)
+	id := n.agent(t, "published", "--cap-add", "NET_RAW", "--publish", n.gateway+":5432:5432")
+	n.heartbeat(t, "published")
+	attacker := start(t, helper(t, "scan", n.gateway, "bridge")...)
+	if code := docker(t, "wait", attacker); code != "0" {
+		t.Fatalf("the scan failed: %s", docker(t, "logs", attacker))
+	}
+	stop(t, id) // It first sends the hits it still has.
+	hits := n.hub.from("published", "hit")
+	if len(hits) != 1 || hits[0].Via != "packet" || hits[0].Dest.Port != 5432 || hits[0].Detail["flags"] != nil {
+		t.Errorf("hits = %+v, want only the SYN", hits)
 	}
 }
 

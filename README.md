@@ -26,8 +26,9 @@ docker run --detach --name fake-db-01 --restart unless-stopped \
   ghcr.io/busybody-dev/agent:latest
 ```
 
-Through published ports like these, the agent sees only what touches those ports. To catch scans of every
-port, give the container an address of its own in your network, for example with Docker's macvlan driver.
+Through published ports like these, the agent sees only what touches those ports, and no FIN, NULL or Xmas scans. To
+catch every scan of every port, give the container [an address of its
+own](docs/install.md#an-address-of-its-own) in your network, for example with Docker's macvlan driver.
 
 Every change to `main` that passes the tests becomes a new version, named after its build date and time in UTC, such
 as `2026.1225.93045`. `latest` is always the newest. What changed is in the
@@ -65,8 +66,8 @@ You run one agent for each fake host. It opens decoy ports and waits:
 - **HTTP** asks for a username and password, refuses every login and records each request in full.
 - **TCP** and **UDP** record whatever is sent to them.
 
-When the agent has the `NET_RAW` capability, it also catches SYN scans on any port and ICMP echo
-requests, even if nothing ever connects to a decoy.
+When the agent has the `NET_RAW` capability, it also catches SYN, FIN, NULL and Xmas scans on any
+port, and ICMP echo requests, even if nothing ever connects to a decoy.
 
 Hits go to the Busybody hub, which groups them and sends the alerts. To use your own receiver instead,
 point the agent at it. The [protocol](docs/protocol.md) is documented.
