@@ -4,6 +4,15 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Fixed: on a connection too slow to send a full batch of hits within 10 seconds, the agent kept sending the same batch
+  and no hit got through any more. After a problem it now starts again with one hit, and sends more as they arrive.
+- Fixed: one hit that the hub answers with a `5xx` error no longer holds up all others. They go first, and the agent
+  keeps trying that one.
+- The heartbeats now have a warning when hits have kept failing for a minute and none got through. Before, only the
+  agent's log said so.
+- Security: if the password in `HTTPS_PROXY` had a `#` or `?` in it, the agent could log the part before it. It now
+  doesn't start with such an address, and says how to write it: `#` as `%23` and `?` as `%3F`. If yours has one, change
+  it before you update, and check older logs for it.
 - The tests that every release has to pass now catch more mistakes. For example, they check that pausing the agent's
   container doesn't make it restart, and that a scan of a TCP port isn't reported as a hit on a `udp` decoy with the
   same number. Nothing changes in how the agent works.

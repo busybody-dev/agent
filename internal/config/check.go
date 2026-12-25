@@ -92,7 +92,7 @@ func (c *checker) proxy(env map[string]string) {
 		if value, ok := env[name]; ok {
 			if !validProxy(value) {
 				c.addf(name, "this must be the address of a proxy, such as http://proxy.example.com:3128. It can "+
-					"start with http://, https:// or socks5://")
+					"start with http://, https:// or socks5://. In its password, write # as %%23, ? as %%3F and / as %%2F")
 			}
 			return
 		}
@@ -106,6 +106,11 @@ func validProxy(s string) bool {
 		if u, err = url.Parse("http://" + s); err != nil {
 			return false
 		}
+	}
+	// A # or ? in a password ends the address too early. Part of the password then looks like the name and port of the
+	// proxy, and those are logged.
+	if strings.ContainsAny(s, "?#") {
+		return false
 	}
 	// The name of a container can have characters that a domain name can't, so any name will do.
 	return slices.Contains([]string{"http", "https", "socks5", "socks5h"}, u.Scheme) &&
