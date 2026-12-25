@@ -476,9 +476,9 @@ func TestDocsExamples(t *testing.T) {
 	// The table has an example of every setting.
 	var environ []string
 	for _, m := range regexp.MustCompile("(?m)^\\| `[a-z]+` +\\| `([A-Z_]+)` +\\|[^|]+\\| `([^`]+)` +\\|").FindAllStringSubmatch(string(doc), -1) {
-		environ = append(environ, m[1]+"="+strings.ReplaceAll(m[2], "<your token>", secret))
+		environ = append(environ, m[1]+"="+m[2])
 	}
-	want = Config{Token: NewSecret(secret), Hub: "https://hub.example.com", Name: "fake-db-02", Address: "db-02.example.com",
+	want = Config{Token: NewSecret("bb_agt_ExampleToken1234"), Hub: DefaultHub, Name: "fake-db-02", Address: "db-02.example.com",
 		Tags: []string{"env=prod", "team=data"}, Mode: ModeListener, Decoys: []Decoy{{SSH, 22}, {TCP, 5432}}}
 	fromTable, err := Load(write(t, ""), environ, host)
 	if err != nil || !reflect.DeepEqual(fromTable, want) {
