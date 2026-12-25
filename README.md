@@ -26,8 +26,9 @@ touch means something.
   break out of. If you want to study what attackers do once they're in, you need another kind of honeypot.
 - **It notices the looking, not only the logins.** It can catch port scans and pings too, including stealthy scans that
   never open a connection, without changing your firewall rules.
-- **It tells you when it's not working.** A broken decoy looks exactly like a quiet network. So the agent reports a
-  decoy that can't start, with the reason, and any hits it had to drop.
+- **You find out when it's not working.** A broken decoy looks exactly like a quiet network. So the agent reports a
+  decoy that can't start, with the reason, and any hits it had to drop. It also sends a heartbeat every
+  minute, and by default the Busybody hub alerts you when three in a row don't arrive.
 - **It isn't tied to our hub.** Set one variable, `BUSYBODY_HUB`, to the address of your own receiver, and everything
   goes there instead. The [protocol](docs/protocol.md) is public, and the agent works in exactly the same way.
 
