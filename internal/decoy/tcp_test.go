@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -18,7 +21,7 @@ import (
 )
 
 // readAll is what a decoy that never replies does with a connection.
-func readAll(conn io.ReadWriter) { _, _ = io.Copy(io.Discard, conn) }
+func readAll(conn *Conn) { _, _ = io.Copy(io.Discard, conn) }
 
 // These tests use real connections over loopback.
 
@@ -209,13 +212,15 @@ func (l *fakeListener) connect() net.Conn {
 	return client
 }
 
-// reportTime is how long the tests take to handle a hit, so that anything not waiting for it shows.
+// reportTime is how long the tests take to handle a complete hit, so that anything not waiting for it shows.
 const reportTime = time.Millisecond
 
 // record is a hit and when it was reported, counted from the start of the test.
 type record struct {
 	after time.Duration
 	id    string
+	// login is set for a login attempt, and Capture for a connection.
+	login *protocol.Login
 	protocol.Capture
 }
 
@@ -234,7 +239,7 @@ func serve(t *testing.T, test func(t *testing.T, l *fakeListener, cancel func())
 }
 
 // serveTalk is serve for a decoy that does something else with its connections.
-func serveTalk(t *testing.T, talk func(io.ReadWriter), test func(t *testing.T, l *fakeListener, cancel func())) (got result) {
+func serveTalk(t *testing.T, talk func(*Conn), test func(t *testing.T, l *fakeListener, cancel func())) (got result) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		begin := time.Now()
@@ -245,8 +250,17 @@ func serveTalk(t *testing.T, talk func(io.ReadWriter), test func(t *testing.T, l
 		done := make(chan error, 1)
 		go func() {
 			done <- (&TCP{kind: "test", listener: l, talk: talk}).Serve(ctx, func(h protocol.Hit) {
-				r := record{time.Since(begin), h.ID, h.Detail.(protocol.Capture)}
-				time.Sleep(reportTime)
+				r := record{after: time.Since(begin), id: h.ID}
+				switch detail := h.Detail.(type) {
+				case protocol.Capture:
+					r.Capture = detail
+				case protocol.Attempt:
+					r.login = &detail.Login
+				}
+				if r.login == nil && !r.Partial {
+					// Only at the end, because the fake clock stops while a connection waits for this.
+					time.Sleep(reportTime)
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				got.records = append(got.records, r)
@@ -469,7 +483,7 @@ func TestReply(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []byte
-			result := serveTalk(t, func(conn io.ReadWriter) { _, _ = io.WriteString(conn, "hello") },
+			result := serveTalk(t, func(conn *Conn) { _, _ = io.WriteString(conn, "hello") },
 				func(_ *testing.T, l *fakeListener, _ func()) {
 					conn := l.connect()
 					if tt.read {
@@ -484,5 +498,120 @@ func TestReply(t *testing.T) {
 				t.Errorf("got %+v, want one hit after %v", result.records, tt.after)
 			}
 		})
+	}
+}
+
+var testLogin = protocol.Login{Method: protocol.PasswordLogin, User: []byte("root"), Password: []byte("toor")}
+
+// A login attempt is its own hit. The connection gets one too only if it was already reported as partial.
+func TestReportLogin(t *testing.T) {
+	const s = time.Second
+	for name, tt := range map[string]struct {
+		attempts []time.Duration // When each attempt happens, in order.
+		closes   time.Duration   // When the client hangs up.
+		want     []string
+	}{
+		"quick":      {[]time.Duration{0, 1 * s}, 1500 * time.Millisecond, []string{"0s login", "1s login"}},
+		"stays open": {[]time.Duration{1 * s, 30 * s}, 90 * s, []string{"1s login", "30s login"}},
+		"slow":       {[]time.Duration{5 * s}, 6 * s, []string{"2s partial", "5s login", "6s complete"}},
+		"never ends": {[]time.Duration{5 * s}, 90 * s, []string{"2s partial", "5s login", "1m0s complete"}},
+		"none":       {nil, 1 * s, []string{"1s complete"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			records := serveTalk(t, func(conn *Conn) {
+				// An SSH library reads in the background too.
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					readAll(conn)
+				}()
+				for _, at := range tt.attempts {
+					time.Sleep(time.Until(conn.started.Add(at)))
+					conn.ReportLogin(testLogin)
+				}
+				<-done
+			}, func(_ *testing.T, l *fakeListener, _ func()) {
+				conn := l.connect()
+				time.Sleep(tt.closes)
+				_ = conn.Close()
+				time.Sleep(maxDuration)
+			}).records
+
+			var got []string
+			ids := map[string]string{}
+			for _, r := range records {
+				kind := "complete"
+				switch {
+				case r.login != nil:
+					kind = "login"
+					if !reflect.DeepEqual(*r.login, testLogin) {
+						t.Errorf("wrong login: %+v", *r.login)
+					}
+				case r.Partial:
+					kind = "partial"
+				}
+				got = append(got, fmt.Sprintf("%v %s", r.after, kind))
+				ids[kind] = r.id
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			if ids["partial"] != "" && ids["partial"] != ids["complete"] {
+				t.Error("the partial and the complete hit have different IDs")
+			}
+			if ids["login"] != "" && ids["login"] == ids["complete"] {
+				t.Error("the login and the connection have the same ID")
+			}
+		})
+	}
+}
+
+// A login attempt says where it came from, just like any other hit.
+func TestReportLoginSource(t *testing.T) {
+	var got protocol.Hit
+	client, server := net.Pipe()
+	_ = client.Close()
+	conn := newConn("test", server, func(h protocol.Hit) { got = h })
+	conn.hit.Source.Port, conn.hit.Dest.Port = 1, 2
+	conn.ReportLogin(testLogin)
+	if got.Via != protocol.Listener || got.Decoy != conn.hit.Decoy || got.Source != conn.hit.Source ||
+		got.Dest != conn.hit.Dest || got.Event != "hit" || got.Time.IsZero() {
+		t.Errorf("wrong hit: %+v", got)
+	}
+	_ = conn.Close()
+}
+
+func TestAttachLogin(t *testing.T) {
+	records := serveTalk(t, func(conn *Conn) {
+		conn.AttachLogin(testLogin)
+		readAll(conn)
+	}, func(_ *testing.T, l *fakeListener, _ func()) {
+		conn := l.connect()
+		time.Sleep(3 * time.Second)
+		_ = conn.Close()
+	}).records
+	if len(records) != 2 {
+		t.Fatalf("%d hits, want a partial and a complete one", len(records))
+	}
+	for _, r := range records {
+		if r.login != nil || r.Login == nil || !reflect.DeepEqual(*r.Login, testLogin) {
+			t.Errorf("wrong hit: %+v", r)
+		}
+	}
+}
+
+// A library may still be using the connection in the background when it ends.
+func TestNothingIsReportedAfterTheEnd(t *testing.T) {
+	hits := 0
+	client, server := net.Pipe()
+	_ = client.Close()
+	conn := newConn("test", server, func(protocol.Hit) { hits++ })
+	conn.finish()
+	conn.ReportLogin(testLogin)
+	if conn.stillOpen() {
+		t.Error("the connection is still open after it ended")
+	}
+	if hits != 1 {
+		t.Errorf("%d hits, want only the one for the connection", hits)
 	}
 }

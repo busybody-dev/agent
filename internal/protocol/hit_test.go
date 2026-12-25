@@ -69,6 +69,8 @@ func TestCaptureFields(t *testing.T) {
 		"partial":      {Capture{Partial: true}, `{"bytes_in": 0, "truncated": false, "partial": true}`},
 		"truncated": {Capture{BytesIn: 9, Truncated: true, Bytes: []byte{0, 255}},
 			`{"bytes_in": 9, "truncated": true, "capture_b64": "AP8="}`},
+		"login": {Capture{Login: &Login{Method: PasswordLogin, User: []byte{}, Password: []byte{}}},
+			`{"bytes_in": 0, "truncated": false, "login": {"method": "password", "user_b64": "", "password_b64": ""}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, want := encode(t, tt.capture), parse(t, tt.want); !reflect.DeepEqual(got, want) {
@@ -86,5 +88,39 @@ func TestNewHitHasItsOwnID(t *testing.T) {
 	}
 	if a.Event != "hit" {
 		t.Errorf("event = %q, want hit", a.Event)
+	}
+}
+
+// Every example of a login in the docs must be one the agent can send.
+func TestLoginMatchesDocs(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := Login{Method: PasswordLogin, User: []byte("root"), Password: []byte("hunter2")}
+	key := []byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20")
+	for i := range 32 {
+		key = append(key, byte(i))
+	}
+	publicKey := Login{Method: PublicKeyLogin, User: []byte("root"), PublicKey: key}
+
+	var examples []map[string]any
+	for i, block := range strings.Split(string(doc), "```json\n") {
+		block, _, _ = strings.Cut(block, "```")
+		if i > 0 && strings.Contains(block, `"method"`) {
+			examples = append(examples, parse(t, block))
+		}
+	}
+	if len(examples) != 3 {
+		t.Fatalf("found %d examples, want 3", len(examples))
+	}
+	for i, want := range []any{Attempt{Login: password}, password, publicKey} {
+		got := examples[i]
+		if detail, ok := got["detail"]; ok {
+			got = detail.(map[string]any)
+		}
+		if want := encode(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("the docs show %v\nthe agent sends %v", got, want)
+		}
 	}
 }

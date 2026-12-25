@@ -28,7 +28,7 @@ const (
 type TCP struct {
 	kind     string
 	listener net.Listener
-	talk     func(io.ReadWriter)
+	talk     func(*Conn)
 }
 
 var _ Decoy = (*TCP)(nil)
@@ -38,7 +38,7 @@ var _ Decoy = (*TCP)(nil)
 // Each connection is handed to talk, and closed and reported once talk returns. Everything talk reads is
 // recorded. Reads and writes fail when the connection reaches a limit, so talk only has to stop at the first
 // error. Several run at once.
-func ListenTCP(kind string, port uint16, talk func(io.ReadWriter)) (*TCP, error) {
+func ListenTCP(kind string, port uint16, talk func(*Conn)) (*TCP, error) {
 	listener, err := net.Listen("tcp", ":"+strconv.Itoa(int(port)))
 	if err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit)) error {
 		}
 		retry.Reset()
 
-		c := newConnection(d.kind, conn, report)
+		c := newConn(d.kind, conn, report)
 		select {
 		case slots <- struct{}{}:
 			open.Go(func() {
@@ -93,20 +93,26 @@ func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit)) error {
 	}
 }
 
-// connection records one connection. It implements io.ReadWriter.
-type connection struct {
-	conn     net.Conn
-	report   func(protocol.Hit)
-	started  time.Time
-	hit      protocol.Hit
+// Conn is a connection to a decoy. Everything read from it is recorded. It's safe to use from several
+// goroutines at once.
+type Conn struct {
+	net.Conn
+	report  func(protocol.Hit)
+	started time.Time
+	hit     protocol.Hit
+
+	mu       sync.Mutex
 	received int
 	captured []byte
-	// partial is true once the connection has been reported as a partial hit.
-	partial bool
+	login    *protocol.Login
+	late     bool // It has been open for longer than partialAfter.
+	partial  bool // It has been reported as a partial hit.
+	attempts bool // At least one login attempt has been reported as its own hit.
+	finished bool // Nothing more may be reported.
 }
 
-func newConnection(kind string, conn net.Conn, report func(protocol.Hit)) *connection {
-	c := &connection{conn: conn, report: report, started: time.Now()}
+func newConn(kind string, conn net.Conn, report func(protocol.Hit)) *Conn {
+	c := &Conn{Conn: conn, report: report, started: time.Now()}
 	c.hit = protocol.NewHit(c.started)
 	c.hit.Via = protocol.Listener
 	c.hit.Source.IP, c.hit.Source.Port = TCPEndpoint(conn.RemoteAddr())
@@ -119,39 +125,89 @@ func newConnection(kind string, conn net.Conn, report func(protocol.Hit)) *conne
 }
 
 // Read records what it reads. It returns io.EOF once the client has sent more than a hit can hold.
-func (c *connection) Read(p []byte) (int, error) {
-	if c.received > protocol.MaxCapture {
+func (c *Conn) Read(p []byte) (int, error) {
+	if c.full() {
 		return 0, io.EOF
 	}
-	n, err := c.conn.Read(p)
-	if !c.partial && errors.Is(err, os.ErrDeadlineExceeded) {
-		c.partial = true
-		c.send(true)
-		_ = c.conn.SetReadDeadline(c.started.Add(maxDuration))
+	n, err := c.Conn.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) && c.stillOpen() {
 		return c.Read(p)
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.received += n
 	c.captured = append(c.captured, p[:min(n, protocol.MaxCapture-len(c.captured))]...)
 	return n, err
 }
 
-func (c *connection) Write(p []byte) (int, error) { return c.conn.Write(p) }
-
-func (c *connection) finish() {
-	_ = c.conn.Close()
-	c.send(false)
+func (c *Conn) full() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.received > protocol.MaxCapture
 }
 
-func (c *connection) send(partial bool) {
+// stillOpen handles the first deadline, when the connection has been open long enough to report. It returns
+// false at the second one, when the connection has to close.
+func (c *Conn) stillOpen() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.late || c.finished {
+		return false
+	}
+	c.late = true
+	_ = c.SetReadDeadline(c.started.Add(maxDuration))
+	if !c.attempts {
+		c.partial = true
+		c.send()
+	}
+	return true
+}
+
+// AttachLogin adds a login to the hit for the connection. Use it when the captured bytes hold the login.
+func (c *Conn) AttachLogin(login protocol.Login) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.login = &login
+}
+
+// ReportLogin reports a login attempt straight away, as its own hit. The connection then only gets a hit of
+// its own if it was already reported as a partial one.
+func (c *Conn) ReportLogin(login protocol.Login) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.finished {
+		return
+	}
+	c.attempts = true
+	hit := protocol.NewHit(time.Now())
+	hit.Via, hit.Decoy, hit.Source, hit.Dest = c.hit.Via, c.hit.Decoy, c.hit.Source, c.hit.Dest
+	hit.Detail = protocol.Attempt{Login: login}
+	c.report(hit)
+}
+
+func (c *Conn) finish() {
+	_ = c.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.finished = true
+	if c.partial || !c.attempts {
+		c.partial = false
+		c.send()
+	}
+}
+
+// send reports the connection as it is now. The caller holds the lock.
+func (c *Conn) send() {
 	duration := time.Since(c.started).Milliseconds()
 	hit := c.hit
 	hit.Detail = protocol.Capture{
 		BytesIn:    c.received,
 		Truncated:  c.received > len(c.captured),
 		DurationMS: &duration,
-		Partial:    partial,
+		Partial:    c.partial,
 		// Clipped, so nothing added later can change a hit that's already reported.
 		Bytes: slices.Clip(c.captured),
+		Login: c.login,
 	}
 	c.report(hit)
 }

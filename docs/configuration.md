@@ -62,9 +62,12 @@ from the file.
 | `udp`  | Records what is sent, and never replies                                  |
 | `http` | Asks for a login, refuses every one, and records every request in full   |
 
-`tcp` and `http` decoys report every connection, even one that sends nothing. They close a connection after
-60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256 connections
-open at once. Any more are reported, then closed straight away.
+`tcp`, `http` and `ssh` decoys report every connection, even one that sends nothing. They close a connection
+after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256
+connections open at once. Any more are reported, then closed straight away.
+
+An `ssh` decoy looks like OpenSSH on Ubuntu. It reports every login attempt as its own hit, and allows a few
+per connection, as a real server does. Its host keys are new each time the agent starts.
 
 A `tcp` decoy never replies. An `http` decoy answers every request the same way, by asking for a username
 and password (HTTP Basic authentication), so every login looks wrong. It closes the connection after each

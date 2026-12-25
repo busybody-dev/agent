@@ -89,10 +89,10 @@ One hit per TCP connection, UDP datagram or HTTP request.
 | `truncated`       | `true` when more arrived than `capture_b64` holds                              |
 | `duration_ms`     | How long the connection was open. TCP and HTTP only                            |
 | `partial`         | `true` when the connection is still open. See below                            |
+| `login`           | The [login](#logins) an HTTP request holds, if any                             |
 
-The agent closes the connection after each HTTP request. If a request holds a login, it's in the
-`Authorization` header of the captured request. A connection that closes before a whole request arrives is
-still a hit, with whatever was sent.
+The agent closes the connection after each HTTP request. A connection that closes before a whole request
+arrives is still a hit, with whatever was sent.
 
 UDP hits always have `claimed: true`, because UDP has no handshake.
 
@@ -103,7 +103,7 @@ hit with the same `id` and without `partial`.
 
 ### SSH
 
-One hit per login attempt, sent as it happens. `detail.login` holds the attempt:
+One hit per login attempt, sent as it happens, with the [login](#logins) in `detail`:
 
 ```json
 {
@@ -121,9 +121,31 @@ One hit per login attempt, sent as it happens. `detail.login` holds the attempt:
 }
 ```
 
-`method` is `password`, with `password_b64`, or `publickey`, with `public_key_b64` (the key in SSH wire
-format). A connection that ends without a login attempt is reported as a TCP connection, with the `ssh`
-decoy.
+A connection without a login attempt is reported as a TCP connection, with the `ssh` decoy. If the first
+attempt takes longer than 2 seconds, the partial hit for the connection has already been sent, so the
+complete one follows as well.
+
+### Logins
+
+`login` is always in `detail` and looks the same for every type of decoy. Today, `ssh` and `http` hits can
+have one. `http` logins always use the `password` method.
+
+```json
+{ "method": "password", "user_b64": "cm9vdA==", "password_b64": "aHVudGVyMg==" }
+```
+
+```json
+{ "method": "publickey", "user_b64": "cm9vdA==", "public_key_b64": "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f" }
+```
+
+| Field            | Meaning                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `method`         | `password` or `publickey`                                                           |
+| `user_b64`       | The username                                                                        |
+| `password_b64`   | The password. Only for `password`, and can be empty                                 |
+| `public_key_b64` | The key that was offered, in SSH wire format. Only for `publickey`                  |
+
+They're in base64 because a client can send bytes that aren't valid text. Every login is refused.
 
 ### SYN scans
 

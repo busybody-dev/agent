@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -135,7 +137,12 @@ func TestRealClient(t *testing.T) {
 			t.Errorf("got %s, %v, body %q, %v", resp.Status, resp.Header, body, err)
 		}
 
-		recorded, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(next(t, hits).Bytes)))
+		capture := next(t, hits)
+		if wantUser, wantPassword, ok := r.BasicAuth(); ok != (capture.Login != nil) ||
+			ok && (string(capture.Login.User) != wantUser || string(capture.Login.Password) != wantPassword) {
+			t.Errorf("login = %+v, want %q %q", capture.Login, wantUser, wantPassword)
+		}
+		recorded, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(capture.Bytes)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +224,7 @@ func TestReadRequest(t *testing.T) {
 					source = iotest.OneByteReader(source)
 				}
 				r := bufio.NewReader(source)
-				err := readRequest(r)
+				err := readRequest(r, func(protocol.Login) { t.Error("found a login") })
 				if !errors.Is(err, tt.err) {
 					t.Errorf("readRequest() = %v, want %v", err, tt.err)
 				}
@@ -228,6 +235,43 @@ func TestReadRequest(t *testing.T) {
 				if tt.err != nil && len(rest) != 0 {
 					t.Errorf("left %q, want everything read", rest)
 				}
+			}
+		})
+	}
+}
+
+func TestLogin(t *testing.T) {
+	basic := func(s string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(s)) }
+	for name, tt := range map[string]struct {
+		headers string
+		want    []string // The username and password, or nothing if there's no login.
+	}{
+		"login":              {"Authorization: " + basic("admin:hunter2"), []string{"admin", "hunter2"}},
+		"odd case and space": {"aUTHORIZATION : \t bASIC YTpi \t", []string{"a", "b"}},
+		"empty":              {"Authorization: " + basic(":"), []string{"", ""}},
+		"colon in password":  {"Authorization: " + basic("a:b:c"), []string{"a", "b:c"}},
+		"not text":           {"Authorization: " + basic("\x00\xff:\n\xfe"), []string{"\x00\xff", "\n\xfe"}},
+		"first of two":       {"Authorization: " + basic("a:b") + "\r\nAuthorization: " + basic("c:d"), []string{"a", "b"}},
+		"no colon":           {"Authorization: " + basic("admin"), nil},
+		"broken base64":      {"Authorization: Basic !!!", nil},
+		"another kind":       {"Authorization: Bearer YTpi", nil},
+		"no value":           {"Authorization", nil},
+		"none":               {"Host: x", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The body never arrives, and the login must be found anyway.
+			request := "POST / HTTP/1.1\r\nContent-Length: 5\r\n" + tt.headers + "\r\n\r\n"
+			var got []protocol.Login
+			err := readRequest(bufio.NewReader(strings.NewReader(request)), func(l protocol.Login) { got = append(got, l) })
+			if !errors.Is(err, io.EOF) {
+				t.Errorf("readRequest() = %v, want EOF", err)
+			}
+			var want []protocol.Login
+			if tt.want != nil {
+				want = []protocol.Login{{Method: protocol.PasswordLogin, User: []byte(tt.want[0]), Password: []byte(tt.want[1])}}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
 			}
 		})
 	}
@@ -248,13 +292,15 @@ func FuzzRequest(f *testing.F) {
 		"GET / HTTP/1.1\r\nHost: x\r\n\r\n",
 		"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcdef",
 		"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;a=b\r\nabc\r\n0\r\nA: b\r\n\r\nmore",
+		"GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Basic YWRtaW46aHVudGVyMg==\r\n\r\n",
 		"\r\n\r\n", "\x16\x03\x01",
 	} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		conn := &fakeConn{Reader: bytes.NewReader(data)}
-		talk(conn)
+		var found *protocol.Login
+		talk(conn, func(l protocol.Login) { found = &l })
 		if got := conn.String(); got != reply {
 			t.Errorf("reply = %q", got)
 		}
@@ -265,13 +311,18 @@ func FuzzRequest(f *testing.F) {
 			// Go ignores chunks in HTTP/1.0. The decoy reads them, to record as much as it can.
 			return
 		}
+		user, password, ok := request.BasicAuth()
+		continued := bytes.Contains(data, []byte("\n ")) || bytes.Contains(data, []byte("\n\t")) // Go joins these.
+		if !continued && (ok != (found != nil) || ok && (string(found.User) != user || string(found.Password) != password)) {
+			t.Errorf("found %+v, but Go finds %q %q %v", found, user, password, ok)
+		}
 		if _, err := io.Copy(io.Discard, request.Body); err != nil {
 			return
 		}
 		want, _ := io.ReadAll(r)
 
 		r = bufio.NewReader(bytes.NewReader(data))
-		if err := readRequest(r); err != nil {
+		if err := readRequest(r, func(protocol.Login) {}); err != nil {
 			t.Fatalf("readRequest() = %v, but Go accepts the request", err)
 		}
 		if got, _ := io.ReadAll(r); !bytes.Equal(got, want) {

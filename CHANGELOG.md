@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Added the `ssh` decoy. It refuses every login, and reports each username with the password or key that was
+  tried. It has the same limits as the `tcp` decoy.
+- Usernames and passwords are in the same `login` field whether they were tried on an `ssh` or an `http` decoy.
 - Added the `http` decoy. It asks every visitor for a username and password, refuses every login, and
   reports each request in full. It has the same limits as the `tcp` decoy.
 - Every change to the agent is now also tested with random and broken input.

@@ -10,4 +10,4 @@ import (
 func Listen(port uint16) (*decoy.TCP, error) { return decoy.ListenTCP("tcp", port, listen) }
 
 // listen reads until the client is done. It never sends anything.
-func listen(conn io.ReadWriter) { _, _ = io.Copy(io.Discard, conn) }
+func listen(conn *decoy.Conn) { _, _ = io.Copy(io.Discard, conn) }

@@ -30,7 +30,7 @@ type Hit struct {
 	Decoy  *Decoy `json:"decoy,omitempty"`
 	Source Source `json:"source"`
 	Dest   Dest   `json:"dest"`
-	// Detail is what was captured, such as a Capture.
+	// Detail is what was captured: a Capture or an Attempt.
 	Detail any `json:"detail"`
 }
 
@@ -63,7 +63,33 @@ type Capture struct {
 	Partial    bool   `json:"partial,omitempty"`
 	// Bytes holds exactly what was sent, up to MaxCapture. It's hostile, and can hold real passwords.
 	Bytes []byte `json:"capture_b64,omitempty"`
+	// Login is the login those bytes hold, if the decoy can tell. It's nil if there isn't one.
+	Login *Login `json:"login,omitempty"`
 }
+
+// Attempt is the detail of a login attempt that is its own hit, separate from the connection it came in on.
+type Attempt struct {
+	Login Login `json:"login"`
+}
+
+// Login is what a client tried to log in with. It looks the same for every type of decoy. Everything in it is
+// hostile, and it can hold a real password.
+type Login struct {
+	Method LoginMethod `json:"method"`
+	User   []byte      `json:"user_b64"`
+	// Password is set for PasswordLogin, even if it's empty.
+	Password []byte `json:"password_b64,omitzero"`
+	// PublicKey is set for PublicKeyLogin, in SSH wire format.
+	PublicKey []byte `json:"public_key_b64,omitzero"`
+}
+
+// LoginMethod is how a client tried to log in.
+type LoginMethod string
+
+const (
+	PasswordLogin  LoginMethod = "password"
+	PublicKeyLogin LoginMethod = "publickey"
+)
 
 // NewHit starts a hit that happened at the given time. The caller fills in the rest, and Agent is added
 // when the hit is sent.

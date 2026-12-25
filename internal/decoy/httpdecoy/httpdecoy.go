@@ -3,10 +3,12 @@ package httpdecoy
 import (
 	"bufio"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/busybody-dev/agent/internal/decoy"
+	"github.com/busybody-dev/agent/internal/protocol"
 )
 
 // reply asks for a username and password with HTTP Basic authentication. Every request gets it, whatever it
@@ -19,18 +21,21 @@ const reply = "HTTP/1.1 401 Unauthorized\r\n" +
 	"\r\n"
 
 // Listen opens the port on every address of the machine.
-func Listen(port uint16) (*decoy.TCP, error) { return decoy.ListenTCP("http", port, talk) }
+func Listen(port uint16) (*decoy.TCP, error) {
+	return decoy.ListenTCP("http", port, func(c *decoy.Conn) { talk(c, c.AttachLogin) })
+}
 
-func talk(conn io.ReadWriter) {
+// talk handles one connection. It calls found if the request holds a login.
+func talk(conn io.ReadWriter, found func(protocol.Login)) {
 	// If the request ends early, reply anyway. The client may still be there.
-	_ = readRequest(bufio.NewReader(conn))
+	_ = readRequest(bufio.NewReader(conn), found)
 	_, _ = io.WriteString(conn, reply)
 }
 
 // readRequest reads up to the end of a request. It only looks for where the request ends and accepts nearly
 // anything as one, because a broken request can be an attack, and that's worth recording in full. The size of
 // a request is limited by the reader.
-func readRequest(r *bufio.Reader) error {
+func readRequest(r *bufio.Reader, found func(protocol.Login)) error {
 	first, err := readLine(r)
 	if first == "" && err == nil {
 		// Some clients send an empty line before the request.
@@ -38,6 +43,7 @@ func readRequest(r *bufio.Reader) error {
 	}
 	var length int64
 	var chunked bool
+	var authorization []string
 	for line := first; line != ""; line, err = readLine(r) {
 		name, value, _ := strings.Cut(line, ":")
 		// A line that starts with a space continues the header above it, so that space has to stay.
@@ -46,7 +52,14 @@ func readRequest(r *bufio.Reader) error {
 			length = parseSize(value, 10)
 		case "transfer-encoding":
 			chunked = strings.Contains(strings.ToLower(value), "chunked")
+		case "authorization":
+			authorization = append(authorization, strings.Trim(value, " \t"))
 		}
+	}
+	// Reported before the body, which can take a while to arrive.
+	request := http.Request{Header: http.Header{"Authorization": authorization}}
+	if user, password, ok := request.BasicAuth(); ok {
+		found(protocol.Login{Method: protocol.PasswordLogin, User: []byte(user), Password: []byte(password)})
 	}
 	if err != nil {
 		return err
