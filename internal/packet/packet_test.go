@@ -78,7 +78,7 @@ func serve(t *testing.T, test func(first, second *fakeConn, stop func())) (ttls 
 		for range 2 {
 			c := &fakeConn{queue: make(chan any, 100), closed: make(chan struct{})}
 			conns = append(conns, c)
-			m.sources = append(m.sources, &source{kind: kind, match: Match{Mask: 0xff, Value: 8}, conn: c})
+			m.sources = append(m.sources, &source{kind: kind, match: Match{Mask: 0xff, Value: 8}, conn: c, ignored: loopback})
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -102,6 +102,9 @@ func TestServe(t *testing.T) {
 		first.queue <- ipv4(2, 9) // Another kind.
 		first.queue <- ipv4(3)    // Nothing after the IP header.
 		first.queue <- []byte("garbage")
+		toItself := ipv4(5, 8)
+		copy(toItself[16:20], toItself[12:16]) // The destination is the source.
+		first.queue <- toItself
 		first.queue <- ipv4(4, 8)
 		synctest.Wait()
 		stop()
@@ -158,7 +161,7 @@ func TestOpen(t *testing.T) {
 	} {
 		var conns []*fakeConn
 		asked := 0
-		m, err := open(false, func(_ Kind, ipv6, _ bool) (*source, error) {
+		m, err := open(loopback, func(_ Kind, ipv6 bool, _ int) (*source, error) {
 			if ipv6 != (asked%2 == 1) {
 				t.Errorf("%s: attempt %d is for IPv6: %v", name, asked, ipv6)
 			}

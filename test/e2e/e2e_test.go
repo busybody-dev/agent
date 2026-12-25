@@ -205,7 +205,7 @@ func wantedHits(packetMode bool) []string {
 	if packetMode {
 		want = append(want,
 			"packet tcp 22 ssh claimed", "packet tcp 5432 tcp claimed", "packet tcp 8080 http claimed", // The connections.
-			"packet tcp 3389 - claimed scan", "packet tcp 5432 tcp claimed scan",
+			"packet tcp 3389 - claimed scan", "packet tcp 161 - claimed scan", "packet tcp 5432 tcp claimed scan",
 			"packet icmp 0 - claimed count=1", "packet icmp 0 - claimed count=2")
 	}
 	return want

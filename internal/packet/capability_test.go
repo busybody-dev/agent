@@ -25,7 +25,7 @@ func TestSwitchesNetRawOn(t *testing.T) {
 	if current() != off {
 		t.Fatal("NET_RAW can't be switched off for the test")
 	}
-	if _, err := open(false, listen, []Kind{{IPv4: Match{Network: "ip4:6"}, IPv6: Match{Network: "ip6:6"}}}); !errors.Is(err, fs.ErrPermission) {
+	if _, err := open(loopback, listen, []Kind{{IPv4: Match{Network: "ip4:6"}, IPv6: Match{Network: "ip6:6"}}}); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("with NET_RAW switched off: err = %v, want a permission error", err)
 	}
 

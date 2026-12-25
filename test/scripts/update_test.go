@@ -73,7 +73,7 @@ func TestUpdateBaseUnderTodaysDate(t *testing.T) {
 
 // If it can't find out whether there is an update, it must say so instead of "up to date".
 func TestUpdateBaseFails(t *testing.T) {
-	unchanged := func(p *place) {
+	unchanged := func(p *place, _ int) {
 		if p.read("work/Dockerfile") != strings.Replace(files, "%s", oldBase, 1) || p.read("work/CHANGELOG.md") != changelog {
 			t.Error("it failed, but changed the files")
 		}
@@ -84,7 +84,7 @@ func TestUpdateBaseFails(t *testing.T) {
 	p := updatable(t, "1.27.10", "ccc")
 	p.fake(map[string]string{"curl": "echo '[]'"})
 	p.want(outcome{ok: false}, "update-base.sh")
-	unchanged(p)
+	unchanged(p, 0)
 	p.write("work/Dockerfile", "FROM scratch\n")
 	p.want(outcome{false, "The Dockerfile has no line"}, "update-base.sh")
 }
@@ -290,9 +290,14 @@ func TestPublishUpdateAfterMainChanged(t *testing.T) {
 }
 
 func TestPublishUpdateFails(t *testing.T) {
-	failAtEveryCall(t, 3, func() *place { return updated(t, "success https://example.com/1") }, func(p *place) {
-		if p.server("log", "-1", "--format=%s", "main") != "second" {
-			t.Error("main changed")
+	// The calls are starting the pipeline, waiting, asking for the result, and starting the release.
+	failAtEveryCall(t, 4, func() *place { return updated(t, "success https://example.com/1") }, func(p *place, call int) {
+		want := "second"
+		if call == 4 {
+			want = "Update what the agent is built with" // It passed, so main has it. Only the release didn't start.
+		}
+		if got := p.server("log", "-1", "--format=%s", "main"); got != want {
+			t.Errorf("call %d failed, and the last commit on main is %q, want %q", call, got, want)
 		}
 	}, "publish-update.sh")
 }

@@ -39,6 +39,7 @@ func TestMain(m *testing.M) {
 const (
 	scanFrom = 40000 // The source port of the SYN scan.
 	noDecoy  = 3389
+	onlyUDP  = 161 // This port has a udp decoy, but nothing on TCP.
 	window   = 1024
 )
 
@@ -105,7 +106,7 @@ func scan(target string) error {
 	if err != nil {
 		return err
 	}
-	for _, port := range []uint16{noDecoy, 5432} {
+	for _, port := range []uint16{noDecoy, onlyUDP, 5432} {
 		_, err = conn.Write(syn(conn.LocalAddr().String(), target, port))
 		if err != nil {
 			return err

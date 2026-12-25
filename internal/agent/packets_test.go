@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,14 @@ func TestPacketModeStops(t *testing.T) {
 	cancel()
 	p.run(ctx, func(protocol.Hit) {})
 	wantPackets(t, p, true, 0, "")
+}
+
+func TestTCPPorts(t *testing.T) {
+	got := tcpPorts([]config.Decoy{{Type: config.SSH, Port: 22}, {Type: config.UDP, Port: 161}, {Type: config.TCP, Port: 53},
+		{Type: config.UDP, Port: 53}, {Type: config.HTTP, Port: 8080}})
+	if want := map[uint16]string{22: "ssh", 53: "tcp", 8080: "http"}; !maps.Equal(got, want) {
+		t.Errorf("ports = %v, want %v", got, want)
+	}
 }
 
 // The real thing, with and without NET_RAW. The pipeline says which one it expects.

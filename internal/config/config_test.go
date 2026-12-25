@@ -195,13 +195,13 @@ func TestLoadFileProblems(t *testing.T) {
 		},
 		"nothing set": {file: "", want: []string{"token: this is required", "decoys: at least one is required"}},
 		"broken YAML": {file: ok + "name: [\n",
-			want: []string{"this isn't valid YAML", "token: this is required", "decoys: at least one"}},
+			want: []string{"FILE, near line 3: this isn't valid YAML", "token: this is required", "decoys: at least one"}},
 		"broken YAML without a line number": {file: "\xff\xfe\x00",
-			want: []string{"this isn't valid YAML", "token: this is required", "decoys: at least one"}},
+			want: []string{"FILE: this isn't valid YAML", "token: this is required", "decoys: at least one"}},
 		"two documents": {file: ok + "---\nname: x\n",
-			want: []string{"more than one YAML document", "token: this is required", "decoys: at least one"}},
+			want: []string{"FILE: this file has more than one YAML document", "token: this is required", "decoys: at least one"}},
 		"broken second document": {file: ok + "---\nname: [\n",
-			want: []string{"this isn't valid YAML", "token: this is required", "decoys: at least one"}},
+			want: []string{"FILE, near line 4: this isn't valid YAML", "token: this is required", "decoys: at least one"}},
 		"not a list of settings": {file: "token " + secret + "\n",
 			want: []string{"FILE, line 1: the file must be a list of settings", "token: this", "decoys: at least"}},
 		"unknown setting":       {file: ok + "decoy: x\n", want: []string{`FILE, line 3: there is no setting called "decoy" here`}},
@@ -310,6 +310,15 @@ func TestToken(t *testing.T) {
 		c := &checker{}
 		c.token(&item{text: bad, where: "here"}, nil)
 		wantProblems(t, c.problems, "here: the token has a space or another character")
+	}
+	// Everything between the space and the delete character is fine.
+	good := ""
+	for r := ' ' + 1; r < 0x7f; r++ {
+		good += string(r)
+	}
+	c := &checker{}
+	if got := c.token(&item{text: good, where: "here"}, nil); got != good || len(c.problems) != 0 {
+		t.Errorf("token = %q with problems %q, want %q", got, c.problems, good)
 	}
 }
 

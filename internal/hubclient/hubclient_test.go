@@ -306,6 +306,18 @@ func TestBodyLimit(t *testing.T) {
 	})
 }
 
+// With many small hits, what's between them counts too.
+func TestBodyLimitWithSmallHits(t *testing.T) {
+	q := newQueue()
+	const data = `{"id":"0123456789"}`
+	for range maxBody / len(data) {
+		q.add(item{data: []byte(data)})
+	}
+	if n := len(body(q.take())); n > maxBody || n < maxBody-2*len(data) {
+		t.Errorf("the body has %d bytes, want nearly %d and not more", n, maxBody)
+	}
+}
+
 // waits returns the time between requests.
 func waits(requests []request) []time.Duration {
 	var all []time.Duration

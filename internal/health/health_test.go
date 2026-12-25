@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -71,13 +72,16 @@ func TestPromisesThatAreKept(t *testing.T) {
 
 // After a pause, such as "docker pause", the clock has moved but the agent has done nothing wrong.
 func TestPause(t *testing.T) {
-	m := NewMonitor()
-	m.Promise("a", time.Minute)
-	for range 3 {
-		if got := m.look(); got != "" { // However much time passed, it's only one look.
-			t.Errorf("stuck = %q", got)
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMonitor()
+		m.Promise("a", time.Minute)
+		for range 3 {
+			time.Sleep(time.Hour)
+			if got := m.look(); got != "" { // However much time passed, it's only one look.
+				t.Errorf("stuck = %q", got)
+			}
 		}
-	}
+	})
 }
 
 // place returns an address for the healthcheck command that no other test uses, not even one in another run.
@@ -278,19 +282,27 @@ func TestAnswersThatNobodyReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = greedy.Close() }()
-	limit, err := os.ReadFile("/proc/sys/net/unix/max_dgram_qlen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var queue int
-	if _, err := fmt.Sscan(string(limit), &queue); err != nil {
-		t.Fatal(err)
-	}
-	// All waiting answers together can only use so much memory, so there's a limit to how greedy this can be.
-	for range min(queue, 100) + 2 {
-		if _, err := greedy.WriteToUnix([]byte("?"), &net.UnixAddr{Net: "unixgram", Name: address}); err != nil {
+	// Leave no room for an answer. How many messages fit differs per machine, and so does how many can wait from one
+	// sender. So keep adding senders, until one can't send anything.
+	for i, sent := 0, 1; sent > 0; i++ {
+		sender, err := Listen(fmt.Sprintf("%s sender %d", address, i))
+		if err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = sender.Close() }()
+		for sent = 0; ; sent++ {
+			_ = sender.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+			_, err := sender.WriteToUnix([]byte("x"), &net.UnixAddr{Net: "unixgram", Name: address + " greedy"})
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := greedy.WriteToUnix([]byte("?"), &net.UnixAddr{Net: "unixgram", Name: address}); err != nil {
+		t.Fatal(err)
 	}
 	if err := Check(address); err != nil {
 		t.Errorf("Check() = %v", err)

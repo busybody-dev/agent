@@ -72,11 +72,11 @@ var _ decoy.Decoy = (*Mode)(nil)
 
 // source reads one kind of packet, over one version of IP.
 type source struct {
-	kind     Kind
-	match    Match // The one of the kind for this version of IP.
-	conn     conn
-	ipv6     bool
-	loopback bool
+	kind    Kind
+	match   Match // The one of the kind for this version of IP.
+	conn    conn
+	ipv6    bool
+	ignored int
 }
 
 // conn is the part of net.IPConn that's used. It has no way to send, so packet mode can't reply.
@@ -88,21 +88,22 @@ type conn interface {
 
 // Open starts to detect these kinds of packets. It fails with a permission error without NET_RAW.
 func Open(kinds ...Kind) (mode *Mode, err error) {
-	withNetRaw(func() { mode, err = open(false, listen, kinds) })
+	withNetRaw(func() { mode, err = open(loopback, listen, kinds) })
 	return mode, err
 }
 
-// open is Open. If loopback is true, it also detects packets from the machine to itself. The agent must not,
-// because it would report its own connection to a hub or proxy on the same machine, and connect again for that.
-func open(loopback bool, listen func(kind Kind, ipv6, loopback bool) (*source, error), kinds []Kind) (*Mode, error) {
+// open is Open. It ignores what arrives on the network interface with the number ignored, and what has the same source
+// and destination. If ignored is 0, it ignores nothing. The agent must ignore what the machine sends to itself, because
+// it would report its own connection to a hub or proxy on the same machine, and connect again for that.
+func open(ignored int, listen func(kind Kind, ipv6 bool, ignored int) (*source, error), kinds []Kind) (*Mode, error) {
 	m := &Mode{}
 	var missing error
 	for _, kind := range kinds {
 		for _, ipv6 := range []bool{false, true} {
-			s, err := listen(kind, ipv6, loopback)
+			s, err := listen(kind, ipv6, ignored)
 			switch {
 			case err == nil:
-				s.loopback = loopback
+				s.ignored = ignored
 				m.sources = append(m.sources, s)
 			case errors.Is(err, syscall.EAFNOSUPPORT):
 				missing = err // The machine doesn't have this version of IP.
@@ -118,13 +119,13 @@ func open(loopback bool, listen func(kind Kind, ipv6, loopback bool) (*source, e
 	return m, nil
 }
 
-func listen(kind Kind, ipv6, loopback bool) (*source, error) {
+func listen(kind Kind, ipv6 bool, ignored int) (*source, error) {
 	match, address := kind.IPv4, "0.0.0.0"
 	if ipv6 {
 		match, address = kind.IPv6, "::"
 	}
 	config := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
-		return errors.Join(socket.SetBuffer(c, buffer), socket.SetFilter(c, match.filter(ipv6, loopback)), socket.RequestInfo(c, ipv6))
+		return errors.Join(socket.SetBuffer(c, buffer), socket.SetFilter(c, match.filter(ipv6, ignored)), socket.RequestInfo(c, ipv6))
 	}}
 	c, err := config.ListenPacket(context.Background(), match.Network, address)
 	if err != nil {
@@ -133,15 +134,15 @@ func listen(kind Kind, ipv6, loopback bool) (*source, error) {
 	return &source{kind: kind, match: match, conn: c.(*net.IPConn), ipv6: ipv6}, nil
 }
 
-// filter returns a program that Linux runs on every packet to find the ones that match. Unless withLoopback is true, it
-// leaves out what the machine sends to itself. Only Linux can always tell: the packet doesn't show it when a firewall
+// filter returns a program that Linux runs on every packet to find the ones that match. It leaves out what arrives on
+// the ignored interface, if any. Only Linux can always tell: the packet doesn't show it when a firewall
 // changed its source, as Docker's does, and the information that comes with it names another interface.
-func (m Match) filter(ipv6, withLoopback bool) []syscall.SockFilter {
+func (m Match) filter(ipv6 bool, ignored int) []syscall.SockFilter {
 	var start []syscall.SockFilter
-	if !withLoopback {
+	if ignored != 0 {
 		start = []syscall.SockFilter{
 			{Code: syscall.BPF_LD | syscall.BPF_W | syscall.BPF_ABS, K: arrivedOn},
-			{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, K: loopback, Jf: 1},
+			{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, K: uint32(ignored), Jf: 1},
 			{Code: syscall.BPF_RET | syscall.BPF_K, K: 0},
 		}
 	}
@@ -162,7 +163,7 @@ func (m Match) filter(ipv6, withLoopback bool) []syscall.SockFilter {
 	)
 }
 
-// matches checks the same as the filter, except for loopback. A few packets can arrive before Linux has the filter, and some systems
+// matches checks the same as the filter, except for the interface. A few packets can arrive before Linux has the filter, and some systems
 // that imitate Linux ignore it.
 func (m Match) matches(header []byte) bool {
 	return len(header) > int(m.Offset) && header[m.Offset]&m.Mask == m.Value
@@ -203,8 +204,8 @@ func (s *source) read(ctx context.Context, handler Handler) error {
 			info := socket.ParseInfo(control[:controlN])
 			p, ok := parse(data[:n], from, info, s.ipv6)
 			// A machine that connects to its own network address uses that as the source too.
-			toItself := info.Interface == loopback || p.Source == p.Dest
-			if ok && s.match.matches(p.Header) && (s.loopback || !toItself) {
+			toItself := info.Interface == s.ignored || p.Source == p.Dest
+			if ok && s.match.matches(p.Header) && (s.ignored == 0 || !toItself) {
 				handler.Handle(p)
 			}
 		case ctx.Err() != nil:
