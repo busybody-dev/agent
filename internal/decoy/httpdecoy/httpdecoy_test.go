@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -289,6 +290,9 @@ type fakeConn struct {
 
 func (c *fakeConn) Read(p []byte) (int, error) { return c.Reader.Read(p) }
 
+// severalSpaces matches the first word of a header's value and all the spaces after it.
+var severalSpaces = regexp.MustCompile(`^([^ ]*) +`)
+
 // Whatever a client sends, it gets the same reply. When Go's own HTTP server would accept a request, both must
 // agree on where it ends.
 func FuzzRequest(f *testing.F) {
@@ -297,6 +301,7 @@ func FuzzRequest(f *testing.F) {
 		"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcdef",
 		"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;a=b\r\nabc\r\n0\r\nA: b\r\n\r\nmore",
 		"GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Basic YWRtaW46aHVudGVyMg==\r\n\r\n",
+		"GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer x\r\nAuthorization: Basic   YWRtaW46aHVudGVyMg==\r\n\r\n",
 		"\r\n\r\n", "\x16\x03\x01",
 	} {
 		f.Add([]byte(seed))
@@ -319,7 +324,15 @@ func FuzzRequest(f *testing.F) {
 			// Go ignores a header with a space before the colon. The decoy reads it, for the same reason.
 			return
 		}
-		user, password, ok := request.BasicAuth()
+		// Go looks only at the first Authorization header, and accepts only one space after Basic. The decoy finds more.
+		var user, password string
+		ok := false
+		for _, value := range request.Header.Values("Authorization") {
+			request.Header.Set("Authorization", severalSpaces.ReplaceAllString(value, "$1 "))
+			if user, password, ok = request.BasicAuth(); ok {
+				break
+			}
+		}
 		continued := bytes.Contains(data, []byte("\n ")) || bytes.Contains(data, []byte("\n\t")) // Go joins these.
 		if !continued && (ok != (found != nil) || ok && (string(found.User) != user || string(found.Password) != password)) {
 			t.Errorf("found %+v, but Go finds %q %q %v", found, user, password, ok)
