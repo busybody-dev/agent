@@ -4,8 +4,8 @@
 # commit.
 set -euo pipefail
 
-old=$(sed -n 's/^FROM \(golang:.*\) AS build$/\1/p' Dockerfile | grep .) || {
-  echo "The Dockerfile has no line that starts with FROM golang: and ends with AS build."
+old=$(sed -n 's/^FROM .*\(golang:.*\) AS build$/\1/p' Dockerfile | grep .) || {
+  echo "The Dockerfile has no line that starts with FROM, has golang: and ends with AS build."
   exit 1
 }
 version=$(curl --fail --silent --show-error --retry 3 'https://go.dev/dl/?mode=json' | jq -er '.[0].version | ltrimstr("go")')
@@ -30,7 +30,7 @@ if [ ${#notes[@]} -eq 0 ]; then
   exit 0
 fi
 
-sed --in-place "s|^FROM golang:.* AS build\$|FROM $new AS build|" Dockerfile
+sed --in-place "s|^\\(FROM .*\\)golang:.* AS build\$|\\1$new AS build|" Dockerfile
 sed --in-place "s|^go .*|go $version|" go.mod
 heading="## $(date --utc +%F)"
 if ! grep --quiet --line-regexp "$heading" CHANGELOG.md; then

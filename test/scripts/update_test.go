@@ -10,7 +10,7 @@ import (
 
 const (
 	oldBase = "golang:1.27.5-trixie@sha256:aaa"
-	files   = "FROM %s AS build\nRUN x\nFROM scratch\n"
+	files   = "FROM --platform=$BUILDPLATFORM %s AS build\nRUN x\nFROM scratch\n"
 )
 
 // updatable returns a place with an old base image, where the newest one is version@digest. Images of the
@@ -100,7 +100,7 @@ func TestRealFiles(t *testing.T) {
 		}
 		return found[1]
 	}
-	image := find("Dockerfile", `(?m)^FROM golang:([0-9.]+)-trixie@sha256:[0-9a-f]{64} AS build$`)
+	image := find("Dockerfile", `(?m)^FROM --platform=\$BUILDPLATFORM golang:([0-9.]+)-trixie@sha256:[0-9a-f]{64} AS build$`)
 	if mod := find("go.mod", `(?m)^go ([0-9.]+)$`); mod != image {
 		t.Errorf("the Dockerfile uses Go %s, and go.mod %s", image, mod)
 	}

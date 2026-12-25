@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -350,6 +351,10 @@ func TestImage(t *testing.T) {
 	slices.Sort(files)
 	if want := []string{"etc/ssl/certs/ca-certificates.crt", "usr/local/bin/busybody-agent"}; !slices.Equal(files, want) {
 		t.Errorf("files = %q, want %q", files, want)
+	}
+	// The wrong kind would still run on a machine that can imitate other processors.
+	if arch := docker(t, "image", "inspect", image, "--format", "{{.Architecture}}"); arch != runtime.GOARCH {
+		t.Errorf("the image is for %s, and this machine is %s", arch, runtime.GOARCH)
 	}
 	if user := docker(t, "image", "inspect", image, "--format", "{{.Config.User}}"); user != "65532:65532" {
 		t.Errorf("the image runs as %q", user)

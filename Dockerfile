@@ -1,12 +1,12 @@
-# Use the same Go version as go.mod.
-FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
+# Use the same Go version as go.mod. This part runs on the machine that builds, whatever the image is for.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 RUN apt-get update && apt-get install --yes --no-install-recommends libcap2-bin
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${VERSION:?set the VERSION build argument}" \
+ARG VERSION TARGETARCH
+RUN CGO_ENABLED=0 GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${VERSION:?set the VERSION build argument}" \
       -o /busybody-agent ./cmd/busybody-agent
 # Lets the agent use NET_RAW without being root, if the container has it. "p" is for permitted. With "e" as well,
 # the agent couldn't start at all in a container without it.

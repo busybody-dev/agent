@@ -62,14 +62,20 @@ const (
 	digest = "sha256:0123"
 )
 
+// images is what the pipeline releases: one image for each kind of processor.
+var images = []string{"agent:amd64", "agent:arm64"}
+
+func release(version string) []string { return append([]string{version}, images...) }
+
 // releasable returns a place where last is the last release.
 func releasable(t *testing.T, last string) *place {
 	t.Helper()
 	p := history(t)
 	p.env = append(p.env, "GITHUB_REPOSITORY=busybody-dev/agent", "GITHUB_SHA=abc")
 	p.fake(map[string]string{
-		"gh":     `case "$*" in "release list"*) echo "` + last + `";; "release create"*) cp notes.md "$PLACE/published";; esac`,
-		"docker": `case "$*" in *inspect*) echo other@sha256:9; echo ` + repo + "@" + digest + `;; esac`,
+		"gh": `case "$*" in "release list"*) echo "` + last + `";; "release create"*) cp notes.md "$PLACE/published";; esac`,
+		"docker": `case "$*" in *imagetools\ inspect*) echo ` + digest + `;;
+*inspect*-amd64*) echo other@sha256:9; echo ` + repo + `@sha256:a;; *inspect*-arm64*) echo ` + repo + `@sha256:b;; esac`,
 		"cosign": "", "syft": "",
 	})
 	return p
@@ -81,16 +87,22 @@ func releaseCalls(version string) []string {
 		" --certificate-oidc-issuer https://token.actions.githubusercontent.com "
 	return []string{
 		`gh release list --limit 1 --json tagName --jq .[0].tagName // ""`,
-		"syft scan docker:agent:tested --output spdx-json=sbom.json",
-		"docker tag agent:tested " + repo + ":" + version,
-		"docker push " + repo + ":" + version,
-		"docker image inspect " + repo + ":" + version + " --format {{range .RepoDigests}}{{println .}}{{end}}",
-		"cosign sign --yes " + signed,
-		"cosign attest --yes --type spdxjson --predicate sbom.json " + signed,
+		"syft scan docker:agent:amd64 --output spdx-json=sbom-amd64.json",
+		"docker tag agent:amd64 " + repo + ":" + version + "-amd64",
+		"docker push " + repo + ":" + version + "-amd64",
+		"docker image inspect " + repo + ":" + version + "-amd64 --format {{range .RepoDigests}}{{println .}}{{end}}",
+		"syft scan docker:agent:arm64 --output spdx-json=sbom-arm64.json",
+		"docker tag agent:arm64 " + repo + ":" + version + "-arm64",
+		"docker push " + repo + ":" + version + "-arm64",
+		"docker image inspect " + repo + ":" + version + "-arm64 --format {{range .RepoDigests}}{{println .}}{{end}}",
+		"docker buildx imagetools create --tag " + repo + ":" + version + " " + repo + "@sha256:a " + repo + "@sha256:b",
+		"docker buildx imagetools inspect " + repo + ":" + version + " --format {{.Manifest.Digest}}",
+		"cosign sign --yes --recursive " + signed,
+		"cosign attest --yes --type spdxjson --predicate sbom-amd64.json " + signed,
+		"cosign attest --yes --type spdxjson --predicate sbom-arm64.json " + signed,
 		"cosign verify" + identity + signed,
 		"cosign verify-attestation" + identity + "--type spdxjson " + signed,
-		"docker tag agent:tested " + repo + ":latest",
-		"docker push " + repo + ":latest",
+		"docker buildx imagetools create --tag " + repo + ":latest " + signed,
 		"gh release create " + version + " --target abc --title " + version + " --notes-file notes.md --latest",
 	}
 }
@@ -100,7 +112,7 @@ func TestRelease(t *testing.T) {
 		return "\n\n**Image:** `" + repo + ":" + version + "`\n\n`" + digest + "`\n"
 	}
 	p := releasable(t, "2026.1224.5")
-	p.want(outcome{ok: true}, "release.sh", "agent:tested", "2026.1225.7")
+	p.want(outcome{ok: true}, "release.sh", release("2026.1225.7")...)
 	equal(t, "calls", p.calls(), releaseCalls("2026.1225.7"))
 	if got, want := p.read("published"), second+image("2026.1225.7"); got != want {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
@@ -108,7 +120,7 @@ func TestRelease(t *testing.T) {
 
 	// The very first release has everything.
 	p = releasable(t, "")
-	p.want(outcome{ok: true}, "release.sh", "agent:tested", "2026.1225.7")
+	p.want(outcome{ok: true}, "release.sh", release("2026.1225.7")...)
 	equal(t, "calls", p.calls(), releaseCalls("2026.1225.7"))
 	if got := p.read("published"); !strings.Contains(got, first+image("2026.1225.7")) || !strings.Contains(got, second) {
 		t.Errorf("notes:\n%s", got)
@@ -134,7 +146,7 @@ func TestNothingToRelease(t *testing.T) {
 	}) {
 		p := releasable(t, "2026.1225.30")
 		p.git("tag", "2026.1225.30", c.tag)
-		p.want(c.outcome, "release.sh", "agent:tested", c.version)
+		p.want(c.outcome, "release.sh", release(c.version)...)
 		want := releaseCalls(c.version)
 		if c.says != "" {
 			want = want[:1]
@@ -145,20 +157,22 @@ func TestNothingToRelease(t *testing.T) {
 	p := releasable(t, "2026.1225.30")
 	p.git("tag", "2026.1225.30")
 	p.git("checkout", "--quiet", "HEAD~1")
-	p.want(outcome{true, "nothing to release"}, "release.sh", "agent:tested", "2026.1225.29")
+	p.want(outcome{true, "nothing to release"}, "release.sh", release("2026.1225.29")...)
 }
 
 // Whatever goes wrong, the release stops there. So "latest" never moves to an image that isn't signed.
 func TestReleaseFails(t *testing.T) {
 	failAtEveryCall(t, len(releaseCalls("")), func() *place { return releasable(t, "2026.1224.5") }, func(*place) {},
-		"release.sh", "agent:tested", "2026.1225.7")
+		"release.sh", release("2026.1225.7")...)
 
 	p := releasable(t, "2026.1224.5")
-	p.fake(map[string]string{"docker": "echo other@sha256:9"})
-	p.want(outcome{ok: false}, "release.sh", "agent:tested", "2026.1225.7")
-	if calls := p.calls(); strings.Contains(strings.Join(calls, "\n"), "cosign") {
-		t.Errorf("it signed an image without a digest: %q", calls)
+	for _, answer := range []string{"echo other@sha256:9", `case "$*" in *imagetools*) ;; *) echo ` + repo + `@sha256:a;; esac`} {
+		p.fake(map[string]string{"docker": answer})
+		p.want(outcome{ok: false}, "release.sh", release("2026.1225.7")...)
+		if calls := p.calls(); strings.Contains(strings.Join(calls, "\n"), "cosign") {
+			t.Errorf("it signed an image without a digest: %q", calls)
+		}
 	}
 	p.want(outcome{false, "usage"}, "release.sh")
-	p.want(outcome{false, "usage"}, "release.sh", "agent:tested")
+	p.want(outcome{false, "usage"}, "release.sh", "2026.1225.7")
 }

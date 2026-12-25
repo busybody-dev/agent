@@ -6,7 +6,7 @@ What changed, for the people who run the agent. Newest first.
 
 - The agent is now released as an image, `ghcr.io/busybody-dev/agent`. It doesn't run as root, and works with a
   read-only filesystem and without any capability. Every image is tested, signed and comes with an SBOM. See
-  the [README](README.md) for how to run it.
+  the [README](README.md) for how to run it. It works on 64-bit Intel, AMD and ARM machines.
 - Added packet mode. If the agent has the `NET_RAW` capability, it also reports SYN scans on any port and ICMP
   echo requests, over IPv4 and IPv6. Without it, only the decoys work, and the heartbeats say so. Set
   `mode: listener` to turn it off.

@@ -24,7 +24,8 @@ port, give the container an address of its own in your network, for example with
 
 Every change to `main` that passes the tests becomes a new version, named after its build date and time in UTC, such
 as `2026.1225.93045`. `latest` is always the newest. What changed is in the
-[release notes](https://github.com/busybody-dev/agent/releases). Images are for x86-64 (`linux/amd64`).
+[release notes](https://github.com/busybody-dev/agent/releases). The image works on 64-bit
+Intel, AMD and ARM machines, and Docker picks the right one.
 
 ## How the image is built
 
@@ -43,8 +44,8 @@ cosign verify ghcr.io/busybody-dev/agent:latest \
 The Go version and the certificate authorities update by themselves: a daily job runs new ones through the
 same tests, and releases them if they pass.
 
-`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOM, the list of
-everything inside.
+`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs, the lists of
+everything inside, one for each kind of processor.
 
 ## How it works
 

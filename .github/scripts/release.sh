@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Publishes an image that passed every test: signs it, attaches an SBOM, moves "latest" to it and publishes the
-# release notes. It never builds anything.
+# Publishes the images that passed every test, one for each kind of processor, as one image: whoever pulls it gets
+# the right one. Signs it, attaches the SBOMs, moves "latest" to it and publishes the release notes. It never builds
+# anything.
 # It needs docker (logged in), cosign, syft and gh, and runs only in the pipeline.
-# Usage: release.sh <local image> <version>
+# Usage: release.sh <version> <local image>...
+# The tag of each local image is its kind of processor, such as agent:arm64.
 set -euo pipefail
 
-image=${1:?usage: release.sh <local image> <version>}
-version=${2:?usage: release.sh <local image> <version>}
+version=${1:?usage: release.sh <version> <local image>...}
+: "${2:?usage: release.sh <version> <local image>...}"
+images=("${@:2}")
 repo=ghcr.io/$GITHUB_REPOSITORY
 
 last=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""')
@@ -21,25 +24,34 @@ if [ -n "$last" ]; then
   fi
 fi
 
-syft scan "docker:$image" --output spdx-json=sbom.json
-docker tag "$image" "$repo:$version"
-docker push "$repo:$version"
-# The digest is the hash of the image. Unlike a tag, it can never point to something else.
-signed=$(docker image inspect "$repo:$version" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$repo@")
+# A digest is the hash of an image. Unlike a tag, it can never point to something else.
+digests=()
+for image in "${images[@]}"; do
+  arch=${image##*:}
+  syft scan "docker:$image" --output "spdx-json=sbom-$arch.json"
+  docker tag "$image" "$repo:$version-$arch"
+  docker push "$repo:$version-$arch"
+  digest=$(docker image inspect "$repo:$version-$arch" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$repo@")
+  digests+=("$digest")
+done
+docker buildx imagetools create --tag "$repo:$version" "${digests[@]}"
+digest=$(docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' | grep '^sha256:')
+signed=$repo@$digest
 
-cosign sign --yes "$signed"
-cosign attest --yes --type spdxjson --predicate sbom.json "$signed"
+cosign sign --yes --recursive "$signed" # Recursive signs the image for each processor too.
+for image in "${images[@]}"; do
+  cosign attest --yes --type spdxjson --predicate "sbom-${image##*:}.json" "$signed"
+done
 # Check it the way the README tells people to.
 identity=(--certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/pipeline.yml@refs/heads/main"
   --certificate-oidc-issuer https://token.actions.githubusercontent.com)
 cosign verify "${identity[@]}" "$signed" >/dev/null
 cosign verify-attestation "${identity[@]}" --type spdxjson "$signed" >/dev/null
 
-docker tag "$image" "$repo:latest"
-docker push "$repo:latest"
+docker buildx imagetools create --tag "$repo:latest" "$signed"
 
 {
   .github/scripts/release-notes.sh "$last"
-  printf '\n**Image:** `%s:%s`\n\n`%s`\n' "$repo" "$version" "${signed#*@}"
+  printf '\n**Image:** `%s:%s`\n\n`%s`\n' "$repo" "$version" "$digest"
 } >notes.md
 gh release create "$version" --target "$GITHUB_SHA" --title "$version" --notes-file notes.md --latest
