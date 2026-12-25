@@ -49,7 +49,7 @@ func TestProxyFromStandardVariables(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		used, err := c.http.Transport.(*http.Transport).Proxy(c.request)
+		used, err := c.hitsHTTP.Transport.(*http.Transport).Proxy(c.request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func throughProxy(t *testing.T, proxy *httptest.Server, hub *httptest.Server) (*
 	}
 	trustServer(c, hub)
 	c.promise = func(string, time.Duration) {}
-	t.Cleanup(c.http.CloseIdleConnections)
+	t.Cleanup(func() { closeConnections(c) })
 	return c, &logged
 }
 
@@ -152,8 +152,8 @@ func sendThroughAProxy(t *testing.T, start func(http.Handler) *httptest.Server) 
 	if len(arrived) != 2 || !strings.Contains(arrived[0], `"address":"127.0.0.1"`) || !strings.Contains(arrived[1], `"id":"a"`) {
 		t.Errorf("arrived at the hub: %v", arrived)
 	}
-	if connects != 1 {
-		t.Errorf("%d connections through the proxy, want 1", connects)
+	if connects != 2 {
+		t.Errorf("%d connections through the proxy, want one for heartbeats and one for hits", connects)
 	}
 	if strings.Contains(logged.String(), "ERROR") || strings.Contains(logged.String(), proxyPassword) {
 		t.Errorf("logged %s", logged)

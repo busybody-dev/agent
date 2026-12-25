@@ -13,6 +13,8 @@ What changed, for the people who run the agent. Newest first.
 - Security: if the password in `HTTPS_PROXY` had a `#` or `?` in it, the agent could log the part before it. It now
   doesn't start with such an address, and says how to write it: `#` as `%23` and `?` as `%3F`. If yours has one, change
   it before you update, and check older logs for it.
+- When the agent stopped, it could sometimes send its last hits twice and log that the hub can't be reached, although
+  it could. That's fixed. Hits and heartbeats now each use a connection to the hub of their own.
 - The tests that every release has to pass now catch more mistakes. For example, they check that pausing the agent's
   container doesn't make it restart, and that a scan of a TCP port isn't reported as a hit on a `udp` decoy with the
   same number. Nothing changes in how the agent works.

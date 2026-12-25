@@ -175,7 +175,7 @@ func run(t *testing.T, answer func(r request) (int, string), test func(t *testin
 	synctest.Test(t, func(t *testing.T) {
 		hub := &fakeHub{begin: time.Now(), answer: answer}
 		c := fakeClient(t, &logged)
-		c.http.Transport = hub
+		c.hitsHTTP.Transport, c.heartbeatsHTTP.Transport = hub, hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		p := &promises{t: t}
@@ -603,7 +603,7 @@ func TestHangingHeartbeat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hub := &fakeHub{begin: time.Now(), answer: always(200), beat: func() int { return hang }}
 		c := fakeClient(t, io.Discard)
-		c.http.Transport = hub
+		c.hitsHTTP.Transport, c.heartbeatsHTTP.Transport = hub, hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		p := &promises{t: t}
@@ -702,7 +702,7 @@ func TestHeartbeat(t *testing.T) {
 		hub := &fakeHub{begin: time.Now()}
 		hub.beat = func() int { return statuses[len(hub.heartbeats())-1] }
 		c := fakeClient(t, &logged)
-		c.http.Transport = hub
+		c.hitsHTTP.Transport, c.heartbeatsHTTP.Transport = hub, hub
 		c.queue.drop(3)
 		ctx, cancel := context.WithCancel(t.Context())
 		go func() {
