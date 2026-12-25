@@ -13,7 +13,7 @@ does, you want to know.
 You run one agent for each fake host. It opens decoy ports and waits:
 
 - **SSH** refuses every login and records the usernames, passwords and keys tried.
-- **HTTP** serves a page, such as a login form, and records each request in full.
+- **HTTP** asks for a username and password, refuses every login and records each request in full.
 - **TCP** and **UDP** record whatever is sent to them.
 
 When the agent has the `NET_RAW` capability, it also catches SYN scans on any port and ICMP echo

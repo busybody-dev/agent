@@ -41,7 +41,8 @@ separate, hosted product.
 - `ssh` refuses every login and records the usernames, passwords and keys offered.
 - `tcp` accepts connections and records the raw payload.
 - `udp` stays silent and records datagrams.
-- `http` serves a page, such as a login form, and records the full request.
+- `http` answers every request by asking for a login (HTTP Basic auth), refuses every login and records the
+  full request.
 
 More types will be added. Keep each one self-contained behind a shared interface, so adding a type
 doesn't touch the others.

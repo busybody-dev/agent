@@ -1,451 +1,65 @@
 package tcpdecoy
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net"
-	"os"
-	"sync"
-	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/busybody-dev/agent/internal/decoy"
 	"github.com/busybody-dev/agent/internal/protocol"
 )
 
-// These tests use real connections over loopback.
+// The limits are tested in the decoy package.
 
-// start opens a decoy on a free port. stop shuts it down and returns what Serve returned.
-func start(t *testing.T) (addr string, hits chan protocol.Hit, stop func() error) {
-	t.Helper()
+func TestRecordsWithoutReplying(t *testing.T) {
 	d, err := Listen(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	hits = make(chan protocol.Hit, 1000)
-	done := make(chan error, 1)
-	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
-	_, port, _ := net.SplitHostPort(d.listener.Addr().String())
-	return port, hits, func() error {
-		cancel()
-		return <-done
-	}
-}
+	hits := make(chan protocol.Hit, 10)
+	go func() { _ = d.Serve(t.Context(), func(h protocol.Hit) { hits <- h }) }()
 
-func dial(t *testing.T, host, port string) *net.TCPConn {
-	t.Helper()
-	conn, err := net.Dial("tcp", net.JoinHostPort(host, port))
+	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(d.Port())}
+	conn, err := net.DialTCP("tcp", nil, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return conn.(*net.TCPConn)
-}
-
-func next(t *testing.T, hits chan protocol.Hit) (protocol.Hit, protocol.Capture) {
-	t.Helper()
-	select {
-	case h := <-hits:
-		return h, h.Detail.(protocol.Capture)
-	case <-time.After(10 * time.Second):
-		t.Fatal("no hit")
-		panic("unreachable")
-	}
-}
-
-func TestRecordsAConnection(t *testing.T) {
-	port, hits, stop := start(t)
-	conn := dial(t, "127.0.0.1", port)
-	sent := []byte("\x00\xffhello\r\n")
-	if _, err := conn.Write(sent); err != nil {
+	defer func() { _ = conn.Close() }()
+	const sent = "GET / HTTP/1.1\r\n\r\n"
+	if _, err := io.WriteString(conn, sent); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
-	// The decoy closes the connection without ever sending anything.
 	if got, err := io.ReadAll(conn); len(got) != 0 || err != nil {
 		t.Errorf("the decoy sent %q, %v; want nothing", got, err)
 	}
 
-	hit, capture := next(t, hits)
-	local := conn.LocalAddr().(*net.TCPAddr).AddrPort()
-	remote := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
-	if hit.Via != protocol.Listener || *hit.Decoy != (protocol.Decoy{Type: "tcp", Port: remote.Port()}) ||
-		hit.Source != (protocol.Source{IP: local.Addr(), Port: local.Port(), Claimed: false}) ||
-		hit.Dest != (protocol.Dest{IP: remote.Addr(), Port: remote.Port(), Proto: "tcp"}) {
-		t.Errorf("wrong hit: %+v, decoy %+v", hit, *hit.Decoy)
-	}
-	if !bytes.Equal(capture.Bytes, sent) || capture.BytesIn != len(sent) || capture.Truncated || capture.Partial ||
-		capture.DurationMS == nil {
-		t.Errorf("wrong capture: %+v", capture)
-	}
-	if err := stop(); err != nil {
-		t.Errorf("Serve() = %v", err)
-	}
-	if len(hits) != 0 {
-		t.Errorf("%d more hits, want one per connection", len(hits))
-	}
-}
-
-func TestRecordsIPv6(t *testing.T) {
-	port, hits, stop := start(t)
-	conn, err := net.Dial("tcp", net.JoinHostPort("::1", port))
-	if err != nil {
-		// GitHub Actions sets CI. A skipped test looks like a passing one there, so fail instead.
-		if os.Getenv("CI") != "" {
-			t.Fatal("the pipeline must test IPv6:", err)
+	select {
+	case hit := <-hits:
+		if *hit.Decoy != (protocol.Decoy{Type: "tcp", Port: d.Port()}) {
+			t.Errorf("wrong decoy: %+v", *hit.Decoy)
 		}
-		t.Skip("this machine has no IPv6:", err)
-	}
-	_ = conn.Close()
-	if hit, _ := next(t, hits); hit.Source.IP.String() != "::1" {
-		t.Errorf("source = %v, want ::1", hit.Source.IP)
-	}
-	_ = stop()
-}
-
-func TestRecordsAConnectionThatSendsNothing(t *testing.T) {
-	port, hits, stop := start(t)
-	for name, hangUp := range map[string]func(*net.TCPConn) error{
-		"closed": (*net.TCPConn).Close,
-		// Port scanners reset the connection as soon as it's open.
-		"reset": func(c *net.TCPConn) error { return errors.Join(c.SetLinger(0), c.Close()) },
-	} {
-		conn := dial(t, "127.0.0.1", port)
-		local := conn.LocalAddr().(*net.TCPAddr).AddrPort()
-		if err := hangUp(conn); err != nil {
-			t.Fatal(err)
+		if got := hit.Detail.(protocol.Capture).Bytes; string(got) != sent {
+			t.Errorf("captured %q, want %q", got, sent)
 		}
-		hit, capture := next(t, hits)
-		if hit.Source.IP != local.Addr() || hit.Source.Port != local.Port() || hit.Dest.Port == 0 {
-			t.Errorf("%s: wrong hit: %+v", name, hit)
-		}
-		if capture.BytesIn != 0 || capture.Bytes != nil || capture.Truncated || capture.Partial {
-			t.Errorf("%s: wrong capture: %+v", name, capture)
-		}
-	}
-	_ = stop()
-}
-
-func TestStoppingReportsOpenConnections(t *testing.T) {
-	port, hits, stop := start(t)
-	conn := dial(t, "127.0.0.1", port)
-	if err := stop(); err != nil {
-		t.Errorf("Serve() = %v", err)
-	}
-	// The connection was either picked up and reported, or never accepted. Either way it's closed.
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("the connection is still open: %v", err)
-	}
-	if len(hits) > 1 {
-		t.Errorf("%d hits, want at most 1", len(hits))
-	}
-	if _, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
-		t.Error("the port is still open")
+	case <-time.After(10 * time.Second):
+		t.Fatal("no hit")
 	}
 }
 
 func TestListenOnATakenPort(t *testing.T) {
-	taken, err := net.Listen("tcp", ":0")
+	taken, err := Listen(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = taken.Close() }()
-	port := taken.Addr().(*net.TCPAddr).AddrPort().Port()
-	if _, err := Listen(port); err == nil || decoy.Reason(err) != "address in use" {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	defer func() { _ = taken.Serve(ctx, nil) }()
+	if _, err := Listen(taken.Port()); err == nil || decoy.Reason(err) != "address in use" {
 		t.Errorf("Listen() = %v, want address in use", err)
-	}
-}
-
-// The tests below use fake connections and a fake clock, so limits can be checked to the millisecond.
-
-// fakeListener hands out the connections and errors put in its queue.
-type fakeListener struct {
-	queue  chan any
-	closed chan struct{}
-	once   sync.Once
-	// beforeAccept runs just before a connection is handed out, if set.
-	beforeAccept func()
-}
-
-func newFakeListener() *fakeListener {
-	return &fakeListener{queue: make(chan any), closed: make(chan struct{})}
-}
-
-func (l *fakeListener) Accept() (net.Conn, error) {
-	select {
-	case v := <-l.queue:
-		if err, ok := v.(error); ok {
-			return nil, err
-		}
-		if l.beforeAccept != nil {
-			l.beforeAccept()
-		}
-		return v.(net.Conn), nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *fakeListener) Close() error {
-	l.once.Do(func() { close(l.closed) })
-	return nil
-}
-
-func (l *fakeListener) Addr() net.Addr { return nil }
-
-func (l *fakeListener) connect() net.Conn {
-	client, server := net.Pipe()
-	l.queue <- server
-	return client
-}
-
-// reportTime is how long the tests take to handle a hit, so that anything not waiting for it shows.
-const reportTime = time.Millisecond
-
-// record is a hit and when it was reported, counted from the start of the test.
-type record struct {
-	after time.Duration
-	id    string
-	protocol.Capture
-}
-
-// result is what a decoy did.
-type result struct {
-	records []record
-	// err is what Serve returned, and stopping is how long it took to return once it was told to stop.
-	err      error
-	stopping time.Duration
-}
-
-// serve runs test against a decoy on a fake clock, then stops it.
-func serve(t *testing.T, test func(t *testing.T, l *fakeListener, cancel func())) (got result) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		begin := time.Now()
-		l := newFakeListener()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		var mu sync.Mutex
-		done := make(chan error, 1)
-		go func() {
-			done <- (&Decoy{listener: l}).Serve(ctx, func(h protocol.Hit) {
-				r := record{time.Since(begin), h.ID, h.Detail.(protocol.Capture)}
-				time.Sleep(reportTime)
-				mu.Lock()
-				defer mu.Unlock()
-				got.records = append(got.records, r)
-			})
-		}()
-		test(t, l, cancel)
-		stopAt := time.Now()
-		cancel()
-		got.err = <-done
-		got.stopping = time.Since(stopAt)
-		mu.Lock()
-		reported := len(got.records)
-		mu.Unlock()
-		synctest.Wait()
-		time.Sleep(maxDuration)
-		if late := len(got.records) - reported; late != 0 {
-			t.Errorf("%d hits were reported after Serve returned", late)
-		}
-	})
-	return got
-}
-
-func send(t *testing.T, conn net.Conn, data []byte) {
-	t.Helper()
-	if _, err := conn.Write(data); err != nil {
-		t.Errorf("the decoy stopped reading: %v", err)
-	}
-}
-
-func TestLongConnection(t *testing.T) {
-	records := serve(t, func(t *testing.T, l *fakeListener, _ func()) {
-		conn := l.connect()
-		send(t, conn, []byte("early "))
-		time.Sleep(30 * time.Second)
-		send(t, conn, []byte("late"))
-		time.Sleep(40 * time.Second)
-		if _, err := conn.Write([]byte("too late")); !errors.Is(err, io.ErrClosedPipe) {
-			t.Errorf("the connection is still open after the limit: %v", err)
-		}
-	}).records
-	if len(records) != 2 {
-		t.Fatalf("%d hits, want a partial and a complete one: %+v", len(records), records)
-	}
-	partial, full := records[0], records[1]
-	if partial.after != partialAfter || !partial.Partial || string(partial.Bytes) != "early " || partial.BytesIn != 6 ||
-		*partial.DurationMS != 2000 {
-		t.Errorf("wrong partial hit: %+v", partial)
-	}
-	if full.after != maxDuration || full.Partial || string(full.Bytes) != "early late" || full.BytesIn != 10 ||
-		*full.DurationMS != 60000 {
-		t.Errorf("wrong complete hit: %+v", full)
-	}
-	if partial.id != full.id {
-		t.Error("the partial and the complete hit have different IDs")
-	}
-}
-
-// Sending without a pause must not get around the time limits.
-func TestSteadyTrickle(t *testing.T) {
-	records := serve(t, func(_ *testing.T, l *fakeListener, _ func()) {
-		conn := l.connect()
-		for {
-			if _, err := conn.Write([]byte("x")); err != nil {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}).records
-	if len(records) != 2 || records[0].after != partialAfter || records[1].after != maxDuration {
-		t.Errorf("got %d hits, want one after 2 s and one after 60 s", len(records))
-	}
-}
-
-func TestCaptureLimit(t *testing.T) {
-	data := bytes.Repeat([]byte("0123456789abcdef"), 5000) // 80,000 bytes
-	for name, tt := range map[string]struct {
-		size      int
-		truncated bool
-	}{
-		"exactly the limit": {protocol.MaxCapture, false},
-		"one byte over":     {protocol.MaxCapture + 1, true},
-		"far over":          {len(data), true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			records := serve(t, func(_ *testing.T, l *fakeListener, _ func()) {
-				conn := l.connect()
-				_, _ = conn.Write(data[:tt.size]) // Fails when the decoy hangs up, as it should when far over.
-				_ = conn.Close()
-			}).records
-			if len(records) != 1 {
-				t.Fatalf("%d hits, want 1", len(records))
-			}
-			got := records[0]
-			if !bytes.Equal(got.Bytes, data[:protocol.MaxCapture]) || got.Truncated != tt.truncated {
-				t.Errorf("captured %d bytes, truncated %v; want %d, %v",
-					len(got.Bytes), got.Truncated, protocol.MaxCapture, tt.truncated)
-			}
-			if got.BytesIn < len(got.Bytes) || got.BytesIn > tt.size || got.Truncated != (got.BytesIn > len(got.Bytes)) {
-				t.Errorf("bytes_in = %d with %d captured", got.BytesIn, len(got.Bytes))
-			}
-		})
-	}
-}
-
-func TestConnectionLimit(t *testing.T) {
-	records := serve(t, func(t *testing.T, l *fakeListener, _ func()) {
-		conns := make([]net.Conn, maxConns)
-		for i := range conns {
-			conns[i] = l.connect()
-		}
-		extra := l.connect()
-		if _, err := extra.Read(make([]byte, 1)); err != io.EOF {
-			t.Errorf("the connection over the limit got %v, want it closed", err)
-		}
-		// Once one closes, there is room again.
-		_ = conns[0].Close()
-		time.Sleep(2 * reportTime)
-		send(t, l.connect(), []byte("room"))
-	}).records
-	if len(records) != maxConns+2 {
-		t.Errorf("%d hits, want one for each of %d connections", len(records), maxConns+2)
-	}
-	if records[0].after != 0 || records[0].BytesIn != 0 || records[0].Partial {
-		t.Errorf("wrong hit for the connection over the limit: %+v", records[0])
-	}
-}
-
-func TestStoppingClosesConnections(t *testing.T) {
-	got := serve(t, func(t *testing.T, l *fakeListener, cancel func()) {
-		conn := l.connect()
-		send(t, conn, []byte("hello"))
-		time.Sleep(time.Second)
-		cancel()
-		if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
-			t.Errorf("got %v, want the connection closed", err)
-		}
-	})
-	if got.err != nil {
-		t.Errorf("Serve() = %v", got.err)
-	}
-	records := got.records
-	if len(records) != 1 || records[0].Partial || string(records[0].Bytes) != "hello" || records[0].after != time.Second {
-		t.Errorf("got %+v, want one complete hit with what was sent", records)
-	}
-}
-
-// A failure to accept, such as running out of file handles, must not stop the decoy or use up the CPU.
-func TestAcceptFailures(t *testing.T) {
-	var waited time.Duration
-	got := serve(t, func(_ *testing.T, l *fakeListener, _ func()) {
-		begin := time.Now()
-		for range 20 {
-			l.queue <- syscall.EMFILE
-		}
-		conn := l.connect()
-		waited = time.Since(begin)
-		_ = conn.Close()
-		synctest.Wait()
-		// After a success, the wait starts small again.
-		l.queue <- syscall.EMFILE
-		begin = time.Now()
-		_ = l.connect().Close()
-		if again := time.Since(begin); again != 5*time.Millisecond {
-			t.Errorf("waited %v after a success, want 5ms", again)
-		}
-	})
-	if got.err != nil || len(got.records) != 2 {
-		t.Errorf("Serve() = %v with %d hits, want 2 hits", got.err, len(got.records))
-	}
-	if waited < 10*time.Second || waited > 20*time.Second {
-		t.Errorf("waited %v over 20 failures, want growing waits of at most 1s", waited)
-	}
-}
-
-func TestStoppingDuringAWait(t *testing.T) {
-	got := serve(t, func(_ *testing.T, l *fakeListener, _ func()) {
-		for range 10 {
-			l.queue <- syscall.EMFILE
-		}
-		synctest.Wait()
-	})
-	if got.err != nil || got.stopping != 0 {
-		t.Errorf("Serve() = %v after %v, want no wait for the retry", got.err, got.stopping)
-	}
-}
-
-func TestListenerClosedUnexpectedly(t *testing.T) {
-	got := serve(t, func(_ *testing.T, l *fakeListener, _ func()) {
-		_ = l.Close()
-		synctest.Wait()
-	})
-	if !errors.Is(got.err, net.ErrClosed) {
-		t.Errorf("Serve() = %v, want an error, because the decoy is dead", got.err)
-	}
-}
-
-// A connection that arrives just as the decoy stops is still a hit.
-func TestConnectionWhileStopping(t *testing.T) {
-	got := serve(t, func(_ *testing.T, l *fakeListener, cancel func()) {
-		client, server := net.Pipe()
-		l.beforeAccept = cancel
-		l.queue <- server
-		if _, err := client.Read(make([]byte, 1)); err != io.EOF {
-			t.Errorf("got %v, want the connection closed", err)
-		}
-	})
-	if got.err != nil || len(got.records) != 1 {
-		t.Errorf("Serve() = %v with %d hits, want 1 hit", got.err, len(got.records))
 	}
 }

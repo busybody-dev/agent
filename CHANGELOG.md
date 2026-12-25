@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Added the `http` decoy. It asks every visitor for a username and password, refuses every login, and
+  reports each request in full. It has the same limits as the `tcp` decoy.
 - Added the `udp` decoy. It reports every IPv4 and IPv6 datagram, even an empty one, and never replies.
 
 ## 2026-12-24

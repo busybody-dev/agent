@@ -60,11 +60,15 @@ from the file.
 | `ssh`  | Refuses every login, and records the usernames, passwords and keys tried |
 | `tcp`  | Accepts connections, and records what is sent                            |
 | `udp`  | Records what is sent, and never replies                                  |
-| `http` | Serves a page, and records every request in full                         |
+| `http` | Asks for a login, refuses every one, and records every request in full   |
 
-A `tcp` decoy never replies, and reports every connection, even one that sends nothing. It closes a
-connection after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each `tcp` decoy
-keeps at most 256 connections open at once. Any more are reported, then closed straight away.
+`tcp` and `http` decoys report every connection, even one that sends nothing. They close a connection after
+60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256 connections
+open at once. Any more are reported, then closed straight away.
+
+A `tcp` decoy never replies. An `http` decoy answers every request the same way, by asking for a username
+and password (HTTP Basic authentication), so every login looks wrong. It closes the connection after each
+request.
 
 A `udp` decoy reports every datagram, even an empty one. The source address of a datagram can be faked, so
 treat it as a claim, not as proof.
