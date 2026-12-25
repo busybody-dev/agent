@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -257,6 +260,49 @@ func checkHits(t *testing.T, hits []event, want []string, from, to string) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("hits:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// The hub gets a hit for a connection that is still open, and later the complete one. Both have the same ID, so that the
+// hub can tell that they're the same hit.
+func TestUpdatesHit(t *testing.T) {
+	n := newNetwork(t)
+	id := n.agent(t, "updates")
+	n.heartbeat(t, "updates")
+	ip := docker(t, "inspect", id, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+	const first, second = "GET / HTTP/1.1\r\n", "Host: x\r\n"
+	conns := map[int]net.Conn{22: nil, 5432: nil, 8080: nil}
+	for port := range conns {
+		conn, err := net.Dial("tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := io.WriteString(conn, first); err != nil {
+			t.Fatal(err)
+		}
+		conns[port] = conn
+	}
+	for port, conn := range conns {
+		waitFor(t, "the first hit", func() bool { return len(n.hub.sent("updates", port)) == 1 })
+		if _, err := io.WriteString(conn, second); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+		waitFor(t, "the complete hit", func() bool { return len(n.hub.sent("updates", port)) == 2 })
+		hits := n.hub.sent("updates", port)
+		for i, want := range []struct {
+			partial any
+			bytes   string
+		}{{true, first}, {nil, first + second}} {
+			d := hits[i].Detail
+			if d["partial"] != want.partial || d["capture_b64"] != base64.StdEncoding.EncodeToString([]byte(want.bytes)) {
+				t.Errorf("port %d: hit %d is %+v", port, i+1, hits[i])
+			}
+		}
+		if hits[0].ID != hits[1].ID {
+			t.Errorf("port %d: the ID changed from %s to %s", port, hits[0].ID, hits[1].ID)
+		}
 	}
 }
 

@@ -171,6 +171,15 @@ func (h *hub) forget() {
 	h.events = nil
 }
 
+// sent returns every hit that the decoy on this port sent, including the partial ones.
+func (h *hub) sent(agent string, port int) []event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(h.events), func(e event) bool {
+		return e.Agent != agent || e.Event != "hit" || e.Via != "listener" || e.Dest.Port != port
+	})
+}
+
 // from returns the events of one kind from one agent. Of a hit that was sent twice, partial and then complete,
 // it returns the last.
 func (h *hub) from(agent, kind string) []event {
