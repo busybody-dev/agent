@@ -27,8 +27,8 @@ clusters, and home labs. It's made for the inside of a network, where a single t
   never open a connection, without changing your firewall rules.
 - **It tells you when it's not working.** A broken decoy looks exactly like a quiet network. So the agent reports a
   decoy that can't start, with the reason, and any hits it had to drop.
-- **It isn't tied to our hub.** The [protocol](docs/protocol.md) is public, so you can send the hits to a receiver of
-  your own.
+- **It isn't tied to our hub.** Set one variable, `BUSYBODY_HUB`, to the address of your own receiver, and everything
+  goes there instead. The [protocol](docs/protocol.md) is public, and the agent works in exactly the same way.
 
 ## Why you can trust it in your network
 
