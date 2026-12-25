@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- The tests that every release has to pass now catch more mistakes. For example, they check that pausing the agent's
+  container doesn't make it restart, and that a scan of a TCP port isn't reported as a hit on a `udp` decoy with the
+  same number. Nothing changes in how the agent works.
 - [Configuration](docs/configuration.md#settings) now has an example of every setting.
 - [Install](docs/install.md#an-address-of-its-own) now says when to use `--network host`, and what it needs.
 - If the agent shares the network of a machine that runs Docker, as with `--network host`, packet mode no longer reports

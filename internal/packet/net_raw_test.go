@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -245,6 +246,57 @@ func TestBurst(t *testing.T) {
 	}
 }
 
+// send sends a SYN to port 1 and an echo request. from doesn't have to be an address of this machine over IPv6.
+func send(t *testing.T, from, to string) {
+	t.Helper()
+	const freebind = 78 // IPV6_FREEBIND in linux/in6.h.
+	tcp, icmp, echo := "ip4:6", "ip4:1", []byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0}
+	config := net.ListenConfig{}
+	if strings.Contains(to, ":") {
+		tcp, icmp, echo = "ip6:6", "ip6:58", []byte{128, 0, 0, 0, 0, 0, 0, 0} // Linux adds the checksum.
+		config.Control = func(_, _ string, c syscall.RawConn) error {
+			var optionErr error
+			err := c.Control(func(fd uintptr) {
+				optionErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IPV6, freebind, 1)
+			})
+			return errors.Join(err, optionErr)
+		}
+	}
+	syn := make([]byte, 20)
+	syn[3], syn[12], syn[13] = 1, 5<<4, 2 // The port, the length of the header, and the flags.
+	for network, message := range map[string][]byte{tcp: syn, icmp: echo} {
+		conn, err := config.ListenPacket(t.Context(), network, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.WriteTo(message, &net.IPAddr{IP: net.ParseIP(to)})
+		if err := errors.Join(err, conn.Close()); err != nil {
+			t.Fatalf("%s from %s to %s: %v", network, from, to, err)
+		}
+	}
+}
+
+// Packet mode must report what comes from other machines. If it ignored everything, TestIgnoresTheMachineItself would
+// pass too. Only the number of the interface to ignore differs from what the agent does.
+func TestReportsOtherInterfaces(t *testing.T) {
+	from := map[string]string{"127.0.0.1": "127.0.0.2", "::1": "2001:db8::14"}
+	for _, ip := range loopbacks(t) {
+		_, stop, ok := start(t, packet.OpenIgnoringAnother)
+		if !ok {
+			return
+		}
+		send(t, from[ip], ip)
+		hits := stop()
+		for port, what := range []string{"echo request", "SYN"} {
+			// Other tests can run at the same time, and use this address too.
+			got := slices.DeleteFunc(to(hits, ip, uint16(port)), func(h protocol.Hit) bool { return h.Source.IP.String() != from[ip] })
+			if len(got) != 1 {
+				t.Errorf("%s: %d hits for the %s from %s, want 1", ip, len(got), what, from[ip])
+			}
+		}
+	}
+}
+
 // An agent may reach its hub through a proxy on the same machine. If it reported those connections, each report
 // would cause another one.
 func TestIgnoresTheMachineItself(t *testing.T) {
@@ -269,10 +321,14 @@ func TestIgnoresTheMachineItself(t *testing.T) {
 	if _, err := from.Dial("tcp", netip.AddrPortFrom(netip.MustParseAddr(own), ports[len(ports)-1]).String()); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("connecting from 127.0.0.1: %v", err)
 	}
+	for _, ip := range ips {
+		send(t, ip, ip)
+	}
+	send(t, "127.0.0.1", own)
 	hits := stop()
 	for i, ip := range ips {
-		if got := to(hits, ip, ports[i]); len(got) != 0 {
-			t.Errorf("%s: %d hits, want 0", ip, len(got))
+		if got := slices.Concat(to(hits, ip, ports[i]), to(hits, ip, 1), to(hits, ip, 0)); len(got) != 0 {
+			t.Errorf("%s: %d hits, want 0: %+v", ip, len(got), got)
 		}
 	}
 }

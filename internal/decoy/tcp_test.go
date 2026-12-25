@@ -141,16 +141,21 @@ func TestRecordsAConnectionThatSendsNothing(t *testing.T) {
 func TestStoppingReportsOpenConnections(t *testing.T) {
 	port, hits, stop := start(t)
 	conn := dial(t, "127.0.0.1", port)
+	// The decoy accepts connections in order. So once it has reported a later one, it has this one too.
+	_ = dial(t, "127.0.0.1", port).Close()
+	next(t, hits)
 	if err := stop(); err != nil {
 		t.Errorf("Serve() = %v", err)
 	}
-	// The connection was either picked up and reported, or never accepted. Either way it's closed.
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("the connection is still open: %v", err)
 	}
-	if len(hits) > 1 {
-		t.Errorf("%d hits, want at most 1", len(hits))
+	if len(hits) != 1 {
+		t.Fatalf("%d hits, want 1", len(hits))
+	}
+	if hit, _ := next(t, hits); int(hit.Source.Port) != conn.LocalAddr().(*net.TCPAddr).Port {
+		t.Errorf("wrong hit: %+v", hit)
 	}
 	if _, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
 		t.Error("the port is still open")

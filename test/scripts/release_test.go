@@ -179,7 +179,7 @@ func TestNothingToRelease(t *testing.T) {
 
 // Whatever goes wrong, the release stops there. So "latest" never moves to an image that isn't signed.
 func TestReleaseFails(t *testing.T) {
-	failAtEveryCall(t, len(releaseCalls("")), func() *place { return releasable(t, "2026.1224.5") }, func(*place) {},
+	failAtEveryCall(t, len(releaseCalls("")), func() *place { return releasable(t, "2026.1224.5") }, func(*place, int) {},
 		"release.sh", release("2026.1225.7")...)
 
 	p := releasable(t, "2026.1224.5")
@@ -243,6 +243,6 @@ func TestCheckRelease(t *testing.T) {
 		}
 		equal(t, "calls", p.calls(), want)
 	})
-	failAtEveryCall(t, len(calls), func() *place { return published(t, version, version, version) }, func(*place) {}, "check-release.sh", version)
+	failAtEveryCall(t, len(calls), func() *place { return published(t, version, version, version) }, func(*place, int) {}, "check-release.sh", version)
 	published(t, version, version, version).want(outcome{false, "usage"}, "check-release.sh")
 }

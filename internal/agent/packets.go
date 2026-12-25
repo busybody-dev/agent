@@ -17,13 +17,19 @@ import (
 
 // openPackets starts to detect every kind of packet.
 func openPackets(decoys []config.Decoy) (decoy.Decoy, error) {
+	return packet.Open(syn.Kind(tcpPorts(decoys)), icmp.Kind())
+}
+
+// tcpPorts returns the type of the decoy on each TCP port that has one. A scan of the TCP port with the same number as
+// a udp decoy isn't a hit on that decoy.
+func tcpPorts(decoys []config.Decoy) map[uint16]string {
 	ports := map[uint16]string{}
 	for _, d := range decoys {
 		if d.Type != config.UDP {
 			ports[d.Port] = string(d.Type)
 		}
 	}
-	return packet.Open(syn.Kind(ports), icmp.Kind())
+	return ports
 }
 
 // packetMode knows whether packet mode is on.

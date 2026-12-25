@@ -4,6 +4,9 @@ package e2e
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io"
 	"net"
 	"os"
@@ -82,11 +85,40 @@ func TestDocsHaveNoOtherExamples(t *testing.T) {
 	}
 }
 
-// Commands and options can also be inside the text. Each must be part of an example, or be used in this file.
+// used returns the text in this file that the tests use, without the comments and without what docsSay only looks up in
+// the docs.
+func used(t *testing.T) string {
+	t.Helper()
+	file, err := parser.ParseFile(gotoken.NewFileSet(), "docs_test.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		if statement, ok := n.(*ast.ExprStmt); ok {
+			if call, ok := statement.X.(*ast.CallExpr); ok {
+				if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "docsSay" {
+					return false
+				}
+			}
+		}
+		if literal, ok := n.(*ast.BasicLit); ok && literal.Kind == gotoken.STRING {
+			text, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, text)
+		}
+		return true
+	})
+	return strings.Join(all, "\n")
+}
+
+// Commands and options can also be inside the text. Each must be part of an example, or be used by a test in this file.
 func TestDocsHaveNoOtherCommands(t *testing.T) {
 	inText := regexp.MustCompile("`((?:docker|kubectl|helm|ssh|sudo|cosign|busybody-agent) [^`]+|--[^`]+)`")
 	for file := range examples {
-		tested := read(t, "test/e2e/docs_test.go") + strings.Join(codeBlocks(t, file), "")
+		tested := used(t) + strings.Join(codeBlocks(t, file), "")
 		for _, m := range inText.FindAllStringSubmatch(read(t, file), -1) {
 			if !strings.Contains(tested, m[1]) {
 				t.Errorf("%s says %q, which has no test", file, m[1])
@@ -217,11 +249,14 @@ func TestDocsDocker(t *testing.T) {
 	image := os.Getenv("IMAGE")
 	t.Cleanup(func() { docker(t, "rm", "--force", "fake-db-01") })
 	withUDP := docsSay(t, "--publish 161:161/udp") + " --env BUSYBODY_DECOYS=ssh:22,tcp:5432,udp:161 "
-	mustShell(t, "", strings.Replace(fill(t, example(t, "docs/install.md", runDocker)), image, toHub(h)+withUDP+image, 1))
+	run := fill(t, example(t, "docs/install.md", runDocker))
+	if other := docsSay(t, "--publish 2222:22"); !strings.Contains(run, other) {
+		t.Fatalf("this doesn't test %s:\n%s", other, run)
+	}
+	mustShell(t, "", strings.Replace(run, image, toHub(h)+withUDP+image, 1))
 	if b := checkReport(t, h, "fake-db-01", true, append(slices.Clone(sshAndPostgres), decoy{"udp", 161, "listening", ""})); b.Address != address {
 		t.Errorf("address = %s", b.Address)
 	}
-	docsSay(t, "--publish 2222:22") // This is how the test starts it.
 	checkFromDevice(t, h)
 	command, _, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
 	if out := mustShell(t, "", command); !strings.Contains(out, "Packet mode is on.") {
@@ -268,11 +303,9 @@ func checkFromDevice(t *testing.T, h *hub) {
 	docsSay(t, "A scan of `localhost` never reaches the agent")
 	h.forget()
 	scan := fill(t, example(t, "docs/install.md", nmap))
-	for command, want := range map[string]string{scan: "2222/tcp open", strings.Replace(scan, address, "127.0.0.1", 1): "2222/tcp open"} {
-		if !strings.Contains(command, "127.0.0.1") {
-			command = onDevice + command
-		}
-		if out := mustShell(t, "", command); !strings.Contains(out, want) {
+	// The scan of localhost is first. Hits arrive in order, so if it caused one, that's here before the device's.
+	for _, command := range []string{strings.Replace(scan, address, "127.0.0.1", 1), onDevice + scan} {
+		if out := mustShell(t, "", command); !strings.Contains(out, "2222/tcp open") {
 			t.Errorf("%s:\n%s", command, out)
 		}
 	}

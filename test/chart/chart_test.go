@@ -451,11 +451,16 @@ func TestSameAsTheManifest(t *testing.T) {
 		delete(c, "imagePullPolicy")
 		for _, port := range at(o["Service"], "spec.ports").([]any) {
 			delete(port.(object), "name")
-			delete(port.(object), "protocol")
+			if port.(object)["protocol"] == nil {
+				port.(object)["protocol"] = "TCP" // The default.
+			}
 		}
 	}
 	for path, kind := range map[string]string{pod + "spec": "Deployment", "spec.replicas": "Deployment", "spec.strategy": "Deployment",
 		"spec.ports": "Service", "metadata.name": "Service"} {
+		if at(manifest[kind], path) == nil {
+			t.Errorf("the manifest has no %s in its %s", path, kind)
+		}
 		want(t, path+" in the chart", at(chart[kind], path), at(manifest[kind], path))
 	}
 }
