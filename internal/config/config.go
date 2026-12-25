@@ -49,7 +49,7 @@ type Config struct {
 	Hub string
 	// Name is what the hub calls this agent.
 	Name string
-	// Address is the IP address or domain name where attackers reach the decoys, to show in the hub. It's empty when
+	// Address is the IP or FQDN where attackers reach the decoys, to show in the hub. It's empty when
 	// not set, and then the agent reports its own IP address.
 	Address string
 	Tags    []string

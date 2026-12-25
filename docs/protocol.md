@@ -223,7 +223,7 @@ default.
 | `uptime_s`     | Seconds since the agent started                                                       |
 | `mode`         | The mode set in the config                                                            |
 | `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and ICMP aren't seen                        |
-| `address`      | Where attackers reach the decoys: an IP address or a domain name. See below           |
+| `address`      | Where attackers reach the decoys: an IP or FQDN. See below                            |
 | `tags`         | Tags from the config, for rules to match on                                           |
 | `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`, and the agent keeps trying to open it |
 | `dropped_hits` | Hits lost since the agent started. See below                                          |
@@ -234,7 +234,7 @@ or datagrams or packets arrived faster than the agent could read them. In packet
 high, because Linux may also count packets that the agent wouldn't have reported.
 
 **`address`** is the agent's own IP address, the one it uses to reach the hub or the proxy in between. Behind NAT, such as Docker's default network, that's an internal address, so the `address`
-setting can replace it with any IP address or domain name. The setting changes only this field: `dest` in
+setting can replace it with any IP or FQDN. The setting changes only this field: `dest` in
 a hit is always what the agent saw.
 
 Heartbeats are sent on their own, never in a batch, so waiting hits can't delay them. A heartbeat that

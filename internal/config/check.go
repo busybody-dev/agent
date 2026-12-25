@@ -138,7 +138,7 @@ func (c *checker) address(v *item) string {
 	}
 	address := strings.TrimSpace(v.text)
 	if !validHost(address) {
-		c.addf(v.where, "address must be an IP address or a domain name, without a port")
+		c.addf(v.where, "address must be an IP or FQDN, without a port")
 	}
 	return address
 }
