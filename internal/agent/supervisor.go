@@ -43,8 +43,8 @@ type supervisor struct {
 	log    *slog.Logger
 
 	mu    sync.Mutex
-	decoy decoy.Decoy // nil when the decoy doesn't work.
-	// reason says why the decoy doesn't work.
+	decoy decoy.Decoy // nil when the port isn't open.
+	// reason says why the decoy doesn't work. It's empty if it does.
 	reason string
 	// dropped is how many hits this decoy lost, and droppedBefore how many it lost before its port was last
 	// opened. The operating system starts counting again for every port that's opened.
@@ -83,6 +83,24 @@ func (s *supervisor) fail(err error) {
 	}
 }
 
+// trouble remembers and logs that the port is open but the decoy can't read what arrives there, or with nil that it
+// can again.
+func (s *supervisor) trouble(err error) {
+	reason := ""
+	if err != nil {
+		reason = decoy.Reason(err)
+	}
+	s.mu.Lock()
+	s.reason = reason
+	s.mu.Unlock()
+	if err == nil {
+		s.log.Info("The decoy works again.")
+		return
+	}
+	s.log.Error("The decoy's port is open, but the decoy can't read what arrives there. It keeps trying. Check that "+
+		"the agent is allowed enough open files, and that the machine has enough memory.", "reason", reason)
+}
+
 // run serves the decoy until ctx is done. While the decoy doesn't work, it keeps trying to open the port.
 func (s *supervisor) run(ctx context.Context, report func(protocol.Hit)) {
 	for {
@@ -90,7 +108,7 @@ func (s *supervisor) run(ctx context.Context, report func(protocol.Hit)) {
 		d := s.decoy
 		s.mu.Unlock()
 		if d != nil {
-			err := d.Serve(ctx, report)
+			err := d.Serve(ctx, report, s.trouble)
 			if ctx.Err() != nil {
 				return
 			}
@@ -110,8 +128,10 @@ func (s *supervisor) status() (status protocol.DecoyStatus, dropped int, warning
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status = protocol.DecoyStatus{Type: string(s.typ), Port: s.port, Status: protocol.Listening}
-	if s.decoy == nil {
+	if s.decoy == nil || s.reason != "" {
 		status.Status, status.Error = protocol.Failed, s.reason
+	}
+	if s.decoy == nil {
 		return status, s.droppedBefore, ""
 	}
 	n, err := s.decoy.Dropped()

@@ -15,7 +15,11 @@ type Decoy interface {
 	// Serve reports hits until ctx is done. It then closes the port and every connection, reports what they
 	// had sent, and returns nil. It returns an error only if the port stops working before that. It calls
 	// report from several goroutines at once, and report must not block.
-	Serve(ctx context.Context, report func(protocol.Hit)) error
+	//
+	// It calls trouble with the reason when the port is still open but nothing that arrives there can be read, for
+	// example because the machine is out of file handles. It keeps trying, and calls trouble with nil when it works
+	// again. It never makes two of those calls at once.
+	Serve(ctx context.Context, report func(protocol.Hit), trouble func(error)) error
 
 	// Dropped returns how many hits were lost since the start, because they arrived faster than the decoy
 	// could read them. It's an error if the operating system can't say.

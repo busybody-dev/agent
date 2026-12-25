@@ -31,7 +31,7 @@ func start(t *testing.T) (addr string, hits chan protocol.Hit) {
 	ctx, cancel := context.WithCancel(t.Context())
 	hits = make(chan protocol.Hit, 100)
 	done := make(chan error, 1)
-	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
+	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -252,9 +252,13 @@ func TestLogin(t *testing.T) {
 		"colon in password":  {"Authorization: " + basic("a:b:c"), []string{"a", "b:c"}},
 		"not text":           {"Authorization: " + basic("\x00\xff:\n\xfe"), []string{"\x00\xff", "\n\xfe"}},
 		"first of two":       {"Authorization: " + basic("a:b") + "\r\nAuthorization: " + basic("c:d"), []string{"a", "b"}},
+		"several spaces":     {"Authorization: Basic   YTpi", []string{"a", "b"}},
+		"after another kind": {"Authorization: Bearer x\r\nAuthorization: " + basic("a:b"), []string{"a", "b"}},
+		"after a broken one": {"Authorization: Basic !!!\r\nAuthorization: " + basic("a:b"), []string{"a", "b"}},
 		"no colon":           {"Authorization: " + basic("admin"), nil},
 		"broken base64":      {"Authorization: Basic !!!", nil},
 		"another kind":       {"Authorization: Bearer YTpi", nil},
+		"only the kind":      {"Authorization: Basic", nil},
 		"no value":           {"Authorization", nil},
 		"none":               {"Host: x", nil},
 	} {

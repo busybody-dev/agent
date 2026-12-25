@@ -74,6 +74,24 @@ func TestPacketModeThatStopsWorking(t *testing.T) {
 	})
 }
 
+// Packet mode can be on and still miss packets. The heartbeats must say so.
+func TestPacketModeInTrouble(t *testing.T) {
+	var logged bytes.Buffer
+	d := &fakeDecoy{dropped: 3}
+	p := &packetMode{log: slog.New(slog.NewTextHandler(&logged, nil)), mode: d}
+	const warning = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: "
+	p.trouble(syscall.ENOMEM)
+	p.trouble(errors.Join(syscall.ENOMEM, syscall.ENOMEM)) // Another source has the same problem.
+	wantPackets(t, p, true, 3, warning+"cannot allocate memory")
+	p.trouble(syscall.ENOBUFS)
+	wantPackets(t, p, true, 3, warning+"no buffer space available")
+	p.trouble(nil)
+	wantPackets(t, p, true, 3, "")
+	if n := strings.Count(logged.String(), "level=ERROR"); n != 2 || strings.Count(logged.String(), "every packet again") != 1 {
+		t.Errorf("wrong log: %s", logged.String())
+	}
+}
+
 func TestPacketModeStops(t *testing.T) {
 	d := &fakeDecoy{}
 	p := &packetMode{log: slog.New(slog.DiscardHandler)}

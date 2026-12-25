@@ -25,7 +25,7 @@ func Listen(port uint16) (*decoy.TCP, error) {
 	return decoy.ListenTCP("http", port, func(c *decoy.Conn) { talk(c, c.AttachLogin) })
 }
 
-// talk handles one connection. It calls found if the request holds a login.
+// talk handles one connection. It calls found with the first login in the request, if there is one.
 func talk(conn io.ReadWriter, found func(protocol.Login)) {
 	// If the request ends early, reply anyway. The client may still be there.
 	_ = readRequest(bufio.NewReader(conn), found)
@@ -57,9 +57,14 @@ func readRequest(r *bufio.Reader, found func(protocol.Login)) error {
 		}
 	}
 	// Reported before the body, which can take a while to arrive.
-	request := http.Request{Header: http.Header{"Authorization": authorization}}
-	if user, password, ok := request.BasicAuth(); ok {
-		found(protocol.Login{Method: protocol.PasswordLogin, User: []byte(user), Password: []byte(password)})
+	for _, value := range authorization {
+		// Any number of spaces can follow the scheme, but Go accepts only one.
+		scheme, credentials, _ := strings.Cut(value, " ")
+		request := http.Request{Header: http.Header{"Authorization": {scheme + " " + strings.TrimLeft(credentials, " ")}}}
+		if user, password, ok := request.BasicAuth(); ok {
+			found(protocol.Login{Method: protocol.PasswordLogin, User: []byte(user), Password: []byte(password)})
+			break
+		}
 	}
 	if err != nil {
 		return err

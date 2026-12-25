@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
+	"io"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -18,7 +19,7 @@ import (
 // a real machine.
 var hostKeys = sync.OnceValues(func() ([]ssh.Signer, error) { return makeHostKeys(generators) })
 
-// generators make the same kinds of key as OpenSSH does, so that old clients can connect too.
+// generators make the same kinds of key as OpenSSH does, in the same order.
 var generators = []func() (crypto.Signer, error){
 	func() (crypto.Signer, error) { return rsa.GenerateKey(rand.Reader, 3072) },
 	func() (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) },
@@ -39,7 +40,33 @@ func makeHostKeys(generators []func() (crypto.Signer, error)) ([]ssh.Signer, err
 		if err != nil {
 			return nil, fmt.Errorf("can't use an SSH host key: %w", err)
 		}
+		if s, ok := signer.(ssh.AlgorithmSigner); ok && signer.PublicKey().Type() == ssh.KeyAlgoRSA {
+			signers = append(signers, rsaSigner{s, ssh.KeyAlgoRSASHA512}, rsaSigner{s, ssh.KeyAlgoRSASHA256})
+			continue
+		}
 		signers = append(signers, signer)
 	}
 	return signers, nil
 }
+
+// rsaSigner signs with an RSA key in one way only. By itself, the library offers the ways in another order than OpenSSH
+// does, and SHA-1 too, which OpenSSH doesn't. It offers a key under the name of its type, so the type is the way to sign.
+type rsaSigner struct {
+	ssh.AlgorithmSigner
+	algorithm string
+}
+
+func (s rsaSigner) PublicKey() ssh.PublicKey {
+	return rsaKey{s.AlgorithmSigner.PublicKey(), s.algorithm}
+}
+
+func (s rsaSigner) Sign(random io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.SignWithAlgorithm(random, data, s.algorithm)
+}
+
+type rsaKey struct {
+	ssh.PublicKey
+	algorithm string
+}
+
+func (k rsaKey) Type() string { return k.algorithm }

@@ -176,14 +176,23 @@ func (m *Mode) close() {
 }
 
 // Serve implements decoy.Decoy.
-func (m *Mode) Serve(ctx context.Context, report func(protocol.Hit)) error {
+func (m *Mode) Serve(ctx context.Context, report func(protocol.Hit), trouble func(error)) error {
 	stop := context.AfterFunc(ctx, m.close)
 	defer stop()
 	var reading sync.WaitGroup
 	errs := make([]error, len(m.sources))
+	var mu sync.Mutex
+	troubles := make([]error, len(m.sources))
 	for i, s := range m.sources {
+		// One source that works again doesn't mean that the others do.
+		troubled := func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			troubles[i] = err
+			trouble(errors.Join(troubles...))
+		}
 		reading.Go(func() {
-			if errs[i] = s.read(ctx, s.kind.Start(report)); errs[i] != nil {
+			if errs[i] = s.read(ctx, s.kind.Start(report), troubled); errs[i] != nil {
 				m.close() // Without this one, packet mode only half works.
 			}
 		})
@@ -192,10 +201,10 @@ func (m *Mode) Serve(ctx context.Context, report func(protocol.Hit)) error {
 	return errors.Join(errs...)
 }
 
-func (s *source) read(ctx context.Context, handler Handler) error {
+func (s *source) read(ctx context.Context, handler Handler, trouble func(error)) error {
 	defer handler.Stop()
 	data, control := make([]byte, maxPacket), make([]byte, socket.InfoSize)
-	var retry decoy.Retry
+	retry := decoy.Retry{Trouble: trouble}
 	for {
 		n, controlN, _, from, err := s.conn.ReadMsgIP(data, control)
 		switch {
@@ -213,7 +222,7 @@ func (s *source) read(ctx context.Context, handler Handler) error {
 		case errors.Is(err, net.ErrClosed):
 			return err
 		default:
-			retry.Wait(ctx)
+			retry.Wait(ctx, err)
 		}
 	}
 }

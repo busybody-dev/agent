@@ -44,14 +44,14 @@ func Listen(port uint16) (*Decoy, error) {
 }
 
 // Serve implements decoy.Decoy.
-func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
+func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit), trouble func(error)) error {
 	stop := context.AfterFunc(ctx, func() { _ = d.conn.Close() })
 	defer stop()
 
 	// A UDP datagram is always smaller than this, so it's never cut short.
 	data := make([]byte, protocol.MaxCapture)
 	control := make([]byte, socket.InfoSize)
-	var retry decoy.Retry
+	retry := decoy.Retry{Trouble: trouble}
 	for {
 		n, controlN, _, from, err := d.conn.ReadMsgUDPAddrPort(data, control)
 		switch {
@@ -63,7 +63,7 @@ func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
 		case errors.Is(err, net.ErrClosed):
 			return err
 		default:
-			retry.Wait(ctx)
+			retry.Wait(ctx, err)
 		}
 	}
 }
