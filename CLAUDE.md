@@ -88,8 +88,7 @@ doesn't touch the others.
   ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
   Every bug fix starts with a test that fails without it.
 - Test decoys over real loopback sockets.
-- **Fuzz everything that interprets outside input,** such as settings, HTTP requests, SSH and raw packets. Code
-  that only records raw bytes doesn't need it.
+- **Fuzz everything that interprets outside input.** Code that only records raw bytes doesn't need it.
 - **Test both with and without `NET_RAW`.** With it, packet mode must catch scans. Without it, the agent
   must fall back to listener only, report that mode and still catch connections. The pipeline always
   runs both; a test may skip only on a developer's machine that can't provide `NET_RAW`.
