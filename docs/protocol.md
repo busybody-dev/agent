@@ -244,7 +244,7 @@ default.
 | `version`      | The agent's version                                                                   |
 | `uptime_s`     | Seconds since the agent started                                                       |
 | `mode`         | The mode set in the config                                                            |
-| `packet_mode`  | Whether packet mode is on. With `false`, TCP scans and ICMP aren't seen                        |
+| `packet_mode`  | Whether packet mode is on. With `false`, only the decoys see anything: SYN, FIN, NULL and Xmas scans, and ICMP, aren't seen |
 | `address`      | Where attackers reach the decoys: an IP or FQDN. See below                            |
 | `tags`         | Tags from the config, for rules to match on                                           |
 | `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`, and the agent keeps trying to open it |

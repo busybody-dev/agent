@@ -54,7 +54,7 @@ func (p *packetMode) open(decoys []config.Decoy, open func([]config.Decoy) (deco
 		p.log.Info("Packet mode is on.")
 	case errors.Is(err, fs.ErrPermission):
 		p.log.Info("Packet mode is off, because the agent doesn't have the NET_RAW capability. The decoys still " +
-			"work, but TCP scans and ICMP echo requests aren't seen.")
+			"work, but SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen.")
 	default:
 		p.fail(err)
 	}
@@ -63,9 +63,9 @@ func (p *packetMode) open(decoys []config.Decoy, open func([]config.Decoy) (deco
 func (p *packetMode) fail(err error) {
 	reason := decoy.Reason(err)
 	p.mu.Lock()
-	p.mode, p.problem = nil, "Packet mode doesn't work, so TCP scans and ICMP echo requests aren't seen: "+reason
+	p.mode, p.problem = nil, "Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "+reason
 	p.mu.Unlock()
-	p.log.Error("Packet mode doesn't work. The decoys still do, but TCP scans and ICMP echo requests aren't seen. "+
+	p.log.Error("Packet mode doesn't work. The decoys still do, but SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen. "+
 		"Restart the agent to try again.", "reason", reason)
 }
 

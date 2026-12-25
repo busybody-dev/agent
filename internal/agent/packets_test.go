@@ -41,7 +41,7 @@ func TestPacketModeOff(t *testing.T) {
 		"no NET_RAW": {os.NewSyscallError("socket", syscall.EPERM), "", "level=INFO"},
 		"forbidden":  {os.NewSyscallError("socket", syscall.EACCES), "", "level=INFO"},
 		"broken": {&net.OpError{Op: "listen", Err: os.NewSyscallError("socket", syscall.EPROTONOSUPPORT)},
-			"Packet mode doesn't work, so TCP scans and ICMP echo requests aren't seen: protocol not supported", "level=ERROR"},
+			"Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: protocol not supported", "level=ERROR"},
 	} {
 		var logged bytes.Buffer
 		p := &packetMode{log: slog.New(slog.NewTextHandler(&logged, nil))}
@@ -70,7 +70,7 @@ func TestPacketModeThatStopsWorking(t *testing.T) {
 		wantPackets(t, p, true, 3, "The number of hits lost by packet mode is unknown: no idea")
 		d.broken <- net.ErrClosed
 		<-done
-		wantPackets(t, p, false, 3, "Packet mode doesn't work, so TCP scans and ICMP echo requests aren't seen: "+net.ErrClosed.Error())
+		wantPackets(t, p, false, 3, "Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "+net.ErrClosed.Error())
 	})
 }
 
