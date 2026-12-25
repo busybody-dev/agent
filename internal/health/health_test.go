@@ -119,6 +119,108 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// Some Ubuntu kernels freeze the whole machine when a container writes to a connected Unix datagram socket
+// (CVE-2026-99848). Linux lets only its peer send to a connected socket, so if someone else can, it isn't
+// connected. Their answer must not count.
+func TestCheckNeverConnects(t *testing.T) {
+	agent, err := Listen(place(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = agent.Close() }()
+	other, err := Listen(place(t) + " other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	nameless := namelessSocket(t)
+
+	result := make(chan error, 1)
+	go func() { result <- Check(place(t)) }()
+	_ = agent.SetDeadline(time.Now().Add(5 * time.Second))
+	_, from, err := agent.ReadFromUnix(make([]byte, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.WriteToUnix([]byte("other"), from); err != nil {
+		t.Errorf("the healthcheck command's socket is connected: %v", err)
+	}
+	if err := syscall.Sendto(nameless, []byte("nameless"), 0, &syscall.SockaddrUnix{Name: from.Name}); err != nil {
+		t.Errorf("the healthcheck command's socket is connected: %v", err)
+	}
+	if _, err := agent.WriteToUnix([]byte(healthy), from); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Errorf("Check() = %v, want only the agent's answer to count", err)
+	}
+}
+
+// If the agent has too many questions waiting, the check must get its turn once there's room.
+func TestCheckWhenTheAgentIsBusy(t *testing.T) {
+	socket, err := Listen(place(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill(t, place(t))
+	result := make(chan error, 1)
+	go func() { result <- Check(place(t)) }()
+	time.Sleep(200 * time.Millisecond) // Long enough for the check to find that there's no room.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewMonitor().Answer(socket)
+	}()
+	if err := <-result; err != nil {
+		t.Errorf("Check() = %v", err)
+	}
+	_ = socket.Close()
+	<-done
+}
+
+func TestCheckWithoutASocket(t *testing.T) {
+	taken, err := Listen(fmt.Sprintf("%s healthcheck %d", place(t), os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	if err := Check(place(t)); err == nil || !strings.HasPrefix(err.Error(), "can't ask the agent: ") {
+		t.Errorf("Check() = %v", err)
+	}
+}
+
+// namelessSocket returns a socket that nobody can answer. The tests don't connect sockets either, so that they're safe
+// to run in a container.
+func namelessSocket(t *testing.T) int {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	return fd
+}
+
+// fill asks questions until there's no room for more. One socket can only ask so many, so several do.
+func fill(t *testing.T, address string) {
+	t.Helper()
+	for {
+		fd := namelessSocket(t)
+		for asked := 0; ; asked++ {
+			err := syscall.Sendto(fd, []byte("?"), syscall.MSG_DONTWAIT, &syscall.SockaddrUnix{Name: address})
+			if err == syscall.EAGAIN && asked == 0 {
+				return
+			}
+			if err == syscall.EAGAIN {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestCheckWithoutAnAgent(t *testing.T) {
 	if err := Check(place(t)); err == nil || err.Error() != "no agent is running here" {
 		t.Errorf("Check() = %v", err)
@@ -138,21 +240,8 @@ func TestCheckWithoutAnAnswer(t *testing.T) {
 		t.Errorf("it took %v", took)
 	}
 
-	// The socket holds a limited number of questions. After that, even asking takes too long. One program can
-	// only ask so many, so several do.
-	for full := false; !full; {
-		conn, err := net.Dial("unixgram", place(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = conn.Close() }()
-		_ = conn.SetDeadline(time.Now().Add(50 * time.Millisecond))
-		_, err = conn.Write([]byte("?"))
-		full = err != nil
-		for err == nil {
-			_, err = conn.Write([]byte("?"))
-		}
-	}
+	// The socket holds a limited number of questions. After that, even asking takes too long.
+	fill(t, place(t))
 	if err := check(place(t), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
 		t.Errorf("Check() = %v", err)
 	}
@@ -162,21 +251,17 @@ func TestCheckWithoutAnAnswer(t *testing.T) {
 // Others on the same machine can ask too. Whatever they do, the next check must still get its answer.
 func TestStrangeQuestions(t *testing.T) {
 	address := serve(t, NewMonitor())
-	server := &net.UnixAddr{Net: "unixgram", Name: address}
-	anonymous, err := net.DialUnix("unixgram", nil, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = anonymous.Close() }()
-	silent, err := net.DialUnix("unixgram", &net.UnixAddr{Net: "unixgram", Name: address + " silent"}, server)
+	nameless := namelessSocket(t)
+	silent, err := Listen(address + " silent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, question := range []string{"", "?", strings.Repeat("x", 10000)} {
-		for _, conn := range []*net.UnixConn{anonymous, silent} {
-			if _, err := conn.Write([]byte(question)); err != nil {
-				t.Fatal(err)
-			}
+		if err := syscall.Sendto(nameless, []byte(question), 0, &syscall.SockaddrUnix{Name: address}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := silent.WriteToUnix([]byte(question), &net.UnixAddr{Net: "unixgram", Name: address}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	_ = silent.Close()
@@ -188,7 +273,7 @@ func TestStrangeQuestions(t *testing.T) {
 // Someone who asks and never reads the answers can't hold up the agent.
 func TestAnswersThatNobodyReads(t *testing.T) {
 	address := serve(t, NewMonitor())
-	greedy, err := Listen(address + " greedy") // Linux only limits the queue of a socket that isn't connected.
+	greedy, err := Listen(address + " greedy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +300,7 @@ func TestAnswersThatNobodyReads(t *testing.T) {
 // An attack can use up all file handles. That's not a reason to restart the agent.
 func TestAnswersWithoutFileHandles(t *testing.T) {
 	address := serve(t, NewMonitor())
-	local := &net.UnixAddr{Net: "unixgram", Name: address + " client"}
-	conn, err := net.DialUnix("unixgram", local, &net.UnixAddr{Net: "unixgram", Name: address})
+	conn, err := Listen(address + " client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +321,7 @@ func TestAnswersWithoutFileHandles(t *testing.T) {
 		t.Fatal("there are still file handles")
 	}
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := conn.Write([]byte("?")); err != nil {
+	if _, err := conn.WriteToUnix([]byte("?"), &net.UnixAddr{Net: "unixgram", Name: address}); err != nil {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 10)

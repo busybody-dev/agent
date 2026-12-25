@@ -14,6 +14,8 @@ const (
 	maxMessage = 256
 	// answerTime is how long the healthcheck command waits for an answer.
 	answerTime = 5 * time.Second
+	// retryTime is how long it waits before it asks again, if the agent had no room for the question.
+	retryTime = 50 * time.Millisecond
 )
 
 // Address returns where the agent answers the healthcheck command: an abstract Unix socket. That's a name in
@@ -61,24 +63,42 @@ func (m *Monitor) Answer(socket *net.UnixConn) {
 // Check asks the agent that answers at address whether it works. It returns nil if so.
 func Check(address string) error { return check(address, answerTime) }
 
+// check never connects its socket: some Ubuntu kernels freeze the whole machine when a container writes to a
+// connected one (CVE-2026-99848). It names the agent in every message instead.
 func check(address string, wait time.Duration) error {
-	local := &net.UnixAddr{Net: "unixgram", Name: fmt.Sprintf("%s healthcheck %d", address, os.Getpid())}
-	conn, err := net.DialUnix("unixgram", local, &net.UnixAddr{Net: "unixgram", Name: address})
+	conn, err := Listen(fmt.Sprintf("%s healthcheck %d", address, os.Getpid()))
 	if err != nil {
-		return errors.New("no agent is running here")
+		return fmt.Errorf("can't ask the agent: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(wait))
+	end := time.Now().Add(wait)
+	_ = conn.SetReadDeadline(end)
+	for {
+		// If the agent has no room for the question, Linux doesn't say when it does. So this keeps trying.
+		_ = conn.SetWriteDeadline(time.Now().Add(retryTime))
+		_, err := conn.WriteToUnix([]byte("?"), &net.UnixAddr{Net: "unixgram", Name: address})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return errors.New("no agent is running here")
+		}
+		if time.Now().After(end) {
+			return errors.New("the agent doesn't answer")
+		}
+	}
 	buf := make([]byte, maxMessage)
-	n, err := conn.Write([]byte("?"))
-	if err == nil {
-		n, err = conn.Read(buf)
+	for {
+		n, from, err := conn.ReadFromUnix(buf)
+		if err != nil {
+			return errors.New("the agent doesn't answer")
+		}
+		if from == nil || from.Name != address {
+			continue // Someone else sent this.
+		}
+		if answer := string(buf[:n]); answer != healthy {
+			return errors.New(answer)
+		}
+		return nil
 	}
-	if err != nil {
-		return errors.New("the agent doesn't answer")
-	}
-	if answer := string(buf[:n]); answer != healthy {
-		return errors.New(answer)
-	}
-	return nil
 }

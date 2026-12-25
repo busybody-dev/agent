@@ -12,7 +12,7 @@ What changed, for the people who run the agent. Newest first.
   `mode: listener` to turn it off.
 - Added `busybody-agent healthcheck`, for Docker and Kubernetes. It fails only when the agent is stuck, not when
   the hub can't be reached or a decoy failed. An agent that notices it's stuck exits, so let Docker or
-  Kubernetes restart it.
+  Kubernetes restart it. It avoids a bug in some Ubuntu kernels (CVE-2026-99848) that can freeze the machine.
 - The agent now runs: it opens the decoys and reports to the hub until it's stopped. A decoy that can't open
   its port is reported as failed, and tried again every 30 seconds.
 - The agent can now send hits and heartbeats to the hub. If the hub can't be reached, up to 32 MiB of hits
