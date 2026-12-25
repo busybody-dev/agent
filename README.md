@@ -1,5 +1,9 @@
 # Busybody agent
 
+[![Pipeline](https://github.com/busybody-dev/agent/actions/workflows/pipeline.yml/badge.svg?branch=main)](https://github.com/busybody-dev/agent/actions/workflows/pipeline.yml?query=branch%3Amain)
+[![Version](https://img.shields.io/github/v/release/busybody-dev/agent?label=version)](https://github.com/busybody-dev/agent/releases/latest)
+[![License](https://img.shields.io/github/license/busybody-dev/agent)](LICENSE)
+
 The open-source honeypot agent for [Busybody](https://github.com/busybody-dev). It puts decoys in your
 network and reports anything that touches them. Nothing legitimate talks to a decoy, so when something
 does, you want to know.
@@ -47,8 +51,8 @@ cosign verify ghcr.io/busybody-dev/agent:latest \
 The Helm chart is signed in the same way. It's at `ghcr.io/busybody-dev/charts/agent`, and has no `latest`, so use a
 version.
 
-The Go version and the certificate authorities update by themselves: a daily job runs new ones through the
-same tests, and releases them if they pass.
+The Go version and the certificate authorities update by themselves, and so does any library with a known
+vulnerability: a daily job runs the new ones through the same tests, and releases them if they pass.
 
 `cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs, the lists of
 everything inside, one for each kind of processor.

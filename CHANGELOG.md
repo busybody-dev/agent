@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- A library with a known vulnerability is now updated and released within a day of its fix, without anyone having to
+  notice. The release notes say so when it happens.
+- The [README](README.md) now shows the newest version, and whether the pipeline passes.
 - After each release, the pipeline now downloads the image and the Helm chart the way you do, and tests them again.
 - Added a Helm chart, `oci://ghcr.io/busybody-dev/charts/agent`. Its settings have the same names as in the config
   file, and it's released and signed together with the image, under the same version. See

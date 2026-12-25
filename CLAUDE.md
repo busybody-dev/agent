@@ -147,8 +147,9 @@ Its values have the same names as the agent's settings, so a new setting is adde
 - Only the pipeline publishes, and a released version is never overwritten.
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
   caught it, and let the pipeline release a newer version.
-- Pinned base images update themselves: a scheduled workflow moves them to the newest version, runs the whole
-  pipeline on that, and releases it only if it passes.
+- Pinned base images update themselves, and so does any library with a known vulnerability: a scheduled workflow
+  moves them to the version that's needed, runs the whole pipeline on that, and releases it only if it passes. It fails
+  if a vulnerability has no fix yet. It must never need a list of libraries.
 - Pin third-party actions by commit SHA, and give each job only the permissions it needs.
 
 ## Docs and release notes

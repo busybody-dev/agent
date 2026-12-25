@@ -1,8 +1,10 @@
 package scripts
 
 import (
+	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +109,101 @@ func TestRealFiles(t *testing.T) {
 	find("CHANGELOG.md", `(?m)^(## \d{4}-\d\d-\d\d)$`)
 }
 
+// finding is what govulncheck -json says about one vulnerability. It says it several times, in more and more detail.
+func finding(id, module, fixed string) string {
+	if fixed != "" {
+		fixed = `"fixed_version":"` + fixed + `",`
+	}
+	start := `{"finding":{"osv":"` + id + `",` + fixed + `"trace":[{"module":"` + module + `","version":"v0.1.0"`
+	return start + "}]}}\n" + start + `,"package":"` + module + `/x","function":"F"}]}}` + "\n"
+}
+
+// vulnerable returns a place where govulncheck reports this. now is what go does afterwards.
+func vulnerable(t *testing.T, report, now string) *place {
+	t.Helper()
+	p := newPlace(t)
+	p.write("work/CHANGELOG.md", changelog)
+	p.write("report", `{"config":{"protocol_version":"v1.0.0"}}`+"\n"+`{"osv":{"id":"GO-2026-1"}}`+"\n"+report)
+	p.fake(map[string]string{"go": `case "$*" in *" -json "*) cat "$PLACE/report";; "list "*) echo "v9.${#5}.0";; ` + now + ` esac`})
+	return p
+}
+
+const (
+	report  = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -json ./..."
+	recheck = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+)
+
+func TestUpdateLibraries(t *testing.T) {
+	const get, list = "go get example.com/", "go list -m -f {{.Version}} example.com/"
+	const note = "- Security: updated the library example.com/"
+	const affected = `*"v1.11.0 ./..."*) echo "GO-2026-9 is bad"; exit 3;;`
+	each(t, map[string]struct {
+		report, now string
+		calls       []string
+		notes       string
+		outcome
+	}{
+		"nothing is vulnerable": {"", "", nil, "", outcome{ok: true}},
+		"any library, and the newest of its fixes": {
+			finding("GO-2026-2", "example.com/abc", "v0.10.0") + finding("GO-2026-1", "example.com/abc", "v0.9.0") + finding("GO-2026-3", "example.com/a", "v2.0.0"), "",
+			[]string{get + "a@>=v2.0.0", list + "a", get + "abc@>=v0.10.0", list + "abc", "go mod tidy"},
+			note + "a to v9.13.0, which fixes GO-2026-3.\n" + note + "abc to v9.15.0, which fixes GO-2026-1, GO-2026-2.\n", outcome{ok: true}},
+		"the fix isn't in a release yet": {finding("GO-2026-1", "example.com/a", "v0.9.1-0.2026"), `*">="*) exit 1;;`,
+			[]string{get + "a@>=v0.9.1-0.2026", get + "a@v0.9.1-0.2026", list + "a", "go mod tidy"},
+			note + "a to v9.13.0, which fixes GO-2026-1.\n", outcome{ok: true}},
+		"Go itself":                            {finding("GO-2026-1", "stdlib", "v1.27.6"), "", nil, "", outcome{ok: true}},
+		"Go itself, and it affects the agent":  {finding("GO-2026-1", "stdlib", "v1.27.6"), affected, nil, "", outcome{false, "no update fixes it yet"}},
+		"no fix, but the agent doesn't use it": {finding("GO-2026-1", "example.com/a", ""), "", nil, "", outcome{ok: true}},
+		"no fix, and it affects the agent":     {finding("GO-2026-9", "example.com/a", ""), affected, nil, "", outcome{false, "GO-2026-9 is bad"}},
+		"one with a fix and one without": {finding("GO-2026-1", "example.com/a", "v2.0.0") + finding("GO-2026-9", "example.com/a", ""), affected,
+			[]string{get + "a@>=v2.0.0", list + "a", "go mod tidy"},
+			note + "a to v9.13.0, which fixes GO-2026-1.\n", outcome{false, "no update fixes it yet"}},
+	}, func(t *testing.T, c struct {
+		report, now string
+		calls       []string
+		notes       string
+		outcome
+	}) {
+		p := vulnerable(t, c.report, c.now)
+		p.want(c.outcome, "update-libraries.sh")
+		equal(t, "calls", p.calls(), slices.Concat([]string{report}, c.calls, []string{recheck}))
+		want := changelog
+		if c.notes != "" {
+			today := "## " + time.Now().UTC().Format(time.DateOnly) + "\n\n"
+			want = strings.Replace(changelog, "## 2026-11-25\n\n", today+c.notes+"\n## 2026-11-25\n\n", 1)
+		}
+		if got := p.read("work/CHANGELOG.md"); got != want {
+			t.Errorf("changelog:\n%s\nwant:\n%s", got, want)
+		}
+	})
+}
+
+// If the report or an update fails, it must not look as if nothing is vulnerable.
+func TestUpdateLibrariesFails(t *testing.T) {
+	// The calls are the report, a version that isn't released, the version itself, its number, tidying up and the check.
+	for _, i := range []int{1, 3, 4, 5, 6} {
+		p := vulnerable(t, finding("GO-2026-1", "example.com/a", "v2.0.0"), `*">="*) exit 1;;`)
+		p.env = append(p.env, fmt.Sprint("FAIL_AT=", i))
+		p.want(outcome{ok: false}, "update-libraries.sh")
+		if calls := p.calls(); len(calls) != i {
+			t.Errorf("call %d failed, and it called %q", i, calls)
+		}
+	}
+	p := vulnerable(t, "this isn't JSON", "")
+	p.want(outcome{ok: false}, "update-libraries.sh")
+	equal(t, "calls", p.calls(), []string{report})
+}
+
+func TestAddNotesFails(t *testing.T) {
+	p := newPlace(t)
+	p.want(outcome{false, "usage"}, "add-notes.sh")
+	// Without a date, it can't tell where the notes go.
+	p.write("work/CHANGELOG.md", "# Changelog\n")
+	if out := p.want(outcome{ok: false}, "add-notes.sh", "A note."); strings.Contains(out, "A note.") || p.read("work/CHANGELOG.md") != "# Changelog\n" {
+		t.Errorf("it went on, and printed %q", out)
+	}
+}
+
 // updated returns a repo with a server, where an update waits to be committed. result is what the pipeline says
 // about it.
 func updated(t *testing.T, result string) *place {
@@ -142,7 +239,7 @@ func TestPublishUpdate(t *testing.T) {
 	if main := p.server("rev-parse", "main"); main != commit || p.server("rev-parse", "main~1") != before {
 		t.Errorf("main is %s, want the update, %s, on top of %s", main, commit, before)
 	}
-	if got := p.server("log", "-1", "--format=%an: %s", "main"); got != "github-actions[bot]: Update the base image" {
+	if got := p.server("log", "-1", "--format=%an: %s", "main"); got != "github-actions[bot]: Update what the agent is built with" {
 		t.Errorf("commit = %s", got)
 	}
 	if branches := p.server("branch", "--format", "%(refname:short)"); branches != "main" {
@@ -187,7 +284,7 @@ func TestPublishUpdateAfterMainChanged(t *testing.T) {
 	p.git("reset", "--quiet", "--hard", "origin/main")
 	p.write("work/CHANGELOG.md", changelog+"- Another update.\n")
 	p.want(outcome{ok: true}, "publish-update.sh")
-	if got := p.server("log", "-1", "--format=%s", "main"); got != "Update the base image" {
+	if got := p.server("log", "-1", "--format=%s", "main"); got != "Update what the agent is built with" {
 		t.Errorf("the last commit on main is %q, want the update", got)
 	}
 }

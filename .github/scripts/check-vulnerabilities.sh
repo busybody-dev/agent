@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Fails if the agent uses code with a known vulnerability, and says which.
+# Usage: check-vulnerabilities.sh [option for govulncheck]...
+set -euo pipefail
+
+exec go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 "$@" ./...
