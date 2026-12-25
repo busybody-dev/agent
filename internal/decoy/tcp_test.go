@@ -35,7 +35,7 @@ func start(t *testing.T) (port string, hits chan protocol.Hit, stop func() error
 	ctx, cancel := context.WithCancel(t.Context())
 	hits = make(chan protocol.Hit, 1000)
 	done := make(chan error, 1)
-	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
+	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 	return strconv.Itoa(int(d.Port())), hits, func() error {
 		cancel()
 		return <-done
@@ -232,6 +232,8 @@ type record struct {
 // result is what a decoy did.
 type result struct {
 	records []record
+	// troubles are what Serve said about failures that last.
+	troubles []error
 	// err is what Serve returned, and stopping is how long it took to return once it was told to stop.
 	err      error
 	stopping time.Duration
@@ -269,7 +271,7 @@ func serveTalk(t *testing.T, talk func(*Conn), test func(t *testing.T, l *fakeLi
 				mu.Lock()
 				defer mu.Unlock()
 				got.records = append(got.records, r)
-			})
+			}, func(err error) { got.troubles = append(got.troubles, err) })
 		}()
 		test(t, l, cancel)
 		stopAt := time.Now()
@@ -437,6 +439,10 @@ func TestAcceptFailures(t *testing.T) {
 	}
 	if waited < 10*time.Second || waited > 20*time.Second {
 		t.Errorf("waited %v over 20 failures, want growing waits of at most 1s", waited)
+	}
+	// Meanwhile the decoy looks fine from the outside, so it has to say that it isn't.
+	if want := []error{syscall.EMFILE, nil}; !slices.Equal(got.troubles, want) {
+		t.Errorf("troubles = %v, want %v", got.troubles, want)
 	}
 }
 

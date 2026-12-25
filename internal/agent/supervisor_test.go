@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,11 +23,13 @@ import (
 // fakeDecoy is a decoy that works until broken gets an error.
 type fakeDecoy struct {
 	broken     chan error
+	trouble    func(error) // What Serve got.
 	dropped    int
 	droppedErr error
 }
 
-func (d *fakeDecoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
+func (d *fakeDecoy) Serve(ctx context.Context, report func(protocol.Hit), trouble func(error)) error {
+	d.trouble = trouble
 	report(protocol.Hit{ID: "from the decoy"})
 	select {
 	case <-ctx.Done():
@@ -142,6 +146,26 @@ func TestDecoyThatStopsWorking(t *testing.T) {
 		})
 	if n := strings.Count(logged, "level=ERROR"); n != 2 { // It worked in between, so it's a new problem.
 		t.Errorf("%d errors in the log, want 2: %s", n, logged)
+	}
+}
+
+// A decoy can have an open port and still not work. That must not look like a quiet network.
+func TestDecoyInTrouble(t *testing.T) {
+	d := &fakeDecoy{dropped: 2}
+	logged := supervise(t, []any{d}, func(t *testing.T, s *supervisor, attempts func() []time.Duration) {
+		d.trouble(&net.OpError{Op: "accept", Err: os.NewSyscallError("accept4", syscall.EMFILE)})
+		wantStatus(t, s, protocol.Failed, "too many open files", 2)
+		pass(time.Hour)
+		wantStatus(t, s, protocol.Failed, "too many open files", 2)
+		d.trouble(nil)
+		wantStatus(t, s, protocol.Listening, "", 2)
+		if len(attempts()) != 1 {
+			t.Errorf("opened the port %d times, want once, because it stays open", len(attempts()))
+		}
+	})
+	if strings.Count(logged, "level=ERROR") != 1 || !strings.Contains(logged, `reason="too many open files"`) ||
+		strings.Count(logged, "The decoy works again") != 1 {
+		t.Errorf("wrong log: %s", logged)
 	}
 }
 

@@ -143,7 +143,7 @@ have one. `http` logins always use the `password` method.
 | `method`         | `password` or `publickey`                                                           |
 | `user_b64`       | The username                                                                        |
 | `password_b64`   | The password. Only for `password`, and can be empty                                 |
-| `public_key_b64` | The key that was offered, in SSH wire format. Only for `publickey`                  |
+| `public_key_b64` | The key that was offered, in SSH wire format. Only for `publickey`. Empty if it's a key that the agent can't read, such as a DSA key |
 
 They're in base64 because a client can send bytes that aren't valid text. Every login is refused.
 
@@ -212,6 +212,9 @@ same address, the agent counts the rest and reports them as one hit a minute. `c
 the hit covers, and `ts` and `ttl` are those of the first of them. `claimed` is always `true`, because the source of an ICMP
 packet can be spoofed.
 
+The agent counts at most 10000 sources at once for each version of IP, because an attacker can fake any number of them.
+Requests from any more are reported one by one, each with a `count` of 1.
+
 ## Heartbeats
 
 The agent sends a heartbeat when it starts and then every 60 seconds. If they stop, treat the agent as
@@ -247,7 +250,7 @@ default.
 | `packet_mode`  | Whether packet mode is on. With `false`, only the decoys see anything: SYN, FIN, NULL and Xmas scans, and ICMP, aren't seen |
 | `address`      | Where attackers reach the decoys: an IP or FQDN. See below                            |
 | `tags`         | Tags from the config, for rules to match on                                           |
-| `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`, and the agent keeps trying to open it |
+| `decoys`       | Every configured decoy, `listening` or `failed`. A failed one can't open its port, or can't read what arrives there. It says why in `error`, and the agent keeps trying |
 | `dropped_hits` | Hits lost since the agent started. See below                                          |
 | `warnings`     | Problems that need someone's attention, in plain language                             |
 
@@ -263,7 +266,7 @@ setting can replace it with any IP or FQDN. The setting changes only this field:
 a hit is always what the agent saw.
 
 Heartbeats are sent on their own, never in a batch, so waiting hits can't delay them. A heartbeat that
-fails isn't sent again; the next one replaces it.
+fails isn't sent again; the next one replaces it. They ignore `Retry-After`, and keep going out every 60 seconds.
 
 ## Responses
 
@@ -279,7 +282,7 @@ The agent looks only at the status code and `Retry-After`, and ignores the body.
 | Anything else, or no answer | A temporary problem  | Tries again after 1 second, doubling up to 60 seconds, with some random variation |
 
 A batch is accepted or refused as a whole. Without `Retry-After`, `429` and `503` are treated as
-temporary problems.
+temporary problems. All waits are for hits only. [Heartbeats](#heartbeats) don't wait.
 
 After a temporary problem, the agent sends one hit, and then up to twice as many each time a batch arrives. That way
 hits still get through a connection that is too slow for a full batch.
@@ -289,14 +292,17 @@ first, and the agent keeps trying the ones set aside, one at a time and with wai
 can't handle doesn't hold up the rest. To have the agent drop a hit, answer `400` or `422`.
 
 Hits wait in a queue in memory, of at most 32 MiB. When it's full, the oldest are dropped and counted in
-`dropped_hits`, those set aside first. When the agent stops, it tries for up to 5 seconds to send what's left. The rest is lost.
+`dropped_hits`, those set aside first. When the agent stops, it tries for up to 5 seconds to send what's left.
+In that time, it tries again about every second after a temporary problem, and gives up if it has to wait
+longer than the time that's left. The rest is lost.
 
 ## Writing a receiver
 
 1. Check the token on every request, and answer `401` if it's wrong.
 2. Answer `2xx` only once the events are safely stored. Until then the agent still has them.
-3. Expect repeats: if an answer gets lost, the same event arrives again. Keep one event per `id`. A
-   complete hit replaces a partial one with the same `id`, never the other way round.
+3. Expect repeats: if an answer gets lost, or the connection closes without one, the same event arrives again.
+   Keep one event per `id`. A complete hit replaces a partial one with the same `id`, never the other way
+   round.
 4. Don't rely on order. Hits can arrive late, or after newer ones, so sort by `ts`.
 5. Ignore fields you don't know, and answer `2xx` to `event` types you don't know.
 6. Treat everything in `detail` as hostile. Never run it, render it as HTML or put it in a log

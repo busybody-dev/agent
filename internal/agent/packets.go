@@ -40,7 +40,7 @@ type packetMode struct {
 
 	mu   sync.Mutex
 	mode decoy.Decoy // nil when packet mode is off.
-	// problem says why packet mode doesn't work. It's empty if it isn't supposed to.
+	// problem says why packet mode doesn't work, or only partly. It's empty if it works, or isn't supposed to.
 	problem string
 	dropped int
 }
@@ -69,12 +69,33 @@ func (p *packetMode) fail(err error) {
 		"Restart the agent to try again.", "reason", reason)
 }
 
+// trouble remembers and logs that packet mode is on but can't read every packet, or with nil that it can again.
+func (p *packetMode) trouble(err error) {
+	problem, reason := "", ""
+	if err != nil {
+		reason = decoy.Reason(err)
+		problem = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: " + reason
+	}
+	p.mu.Lock()
+	known := p.problem == problem
+	p.problem = problem
+	p.mu.Unlock()
+	switch {
+	case known:
+	case err == nil:
+		p.log.Info("Packet mode can read every packet again.")
+	default:
+		p.log.Error("Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen. It keeps "+
+			"trying. Check that the machine has enough memory.", "reason", reason)
+	}
+}
+
 // run detects packets until ctx is done. It returns straight away if packet mode is off.
 func (p *packetMode) run(ctx context.Context, report func(protocol.Hit)) {
 	if p.mode == nil {
 		return
 	}
-	if err := p.mode.Serve(ctx, report); err != nil {
+	if err := p.mode.Serve(ctx, report, p.trouble); err != nil {
 		p.fail(err)
 	}
 }
@@ -91,5 +112,5 @@ func (p *packetMode) status() (on bool, dropped int, warning string) {
 		return true, p.dropped, "The number of hits lost by packet mode is unknown: " + decoy.Reason(err)
 	}
 	p.dropped = n
-	return true, n, ""
+	return true, n, p.problem
 }

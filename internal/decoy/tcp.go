@@ -53,14 +53,14 @@ func (d *TCP) Port() uint16 {
 }
 
 // Serve implements Decoy.
-func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit)) error {
+func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit), trouble func(error)) error {
 	stop := context.AfterFunc(ctx, func() { _ = d.listener.Close() })
 	defer stop()
 	var open sync.WaitGroup
 	defer open.Wait()
 
 	slots := make(chan struct{}, maxConns)
-	var retry Retry
+	retry := Retry{Trouble: trouble}
 	for {
 		conn, err := d.listener.Accept()
 		switch {
@@ -72,7 +72,7 @@ func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit)) error {
 			return err
 		default:
 			// This passes, for example when the machine is out of file handles. Keep the decoy alive.
-			retry.Wait(ctx)
+			retry.Wait(ctx, err)
 			continue
 		}
 		retry.Reset()

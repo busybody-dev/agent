@@ -68,8 +68,10 @@ from the file.
 after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256
 connections open at once. Any more are reported, then closed straight away.
 
-An `ssh` decoy looks like OpenSSH on Ubuntu. It reports every login attempt as its own hit, and allows a few
-per connection, as a real server does. Its host keys are new each time the agent starts.
+An `ssh` decoy looks like OpenSSH on Ubuntu. It gives the same version and offers the same algorithms, except for a
+few that the agent doesn't have, so someone who compares them closely can still tell the difference. It reports every
+login attempt as its own hit, and allows a few per connection, as a real server does. Its host keys are new each time
+the agent starts.
 
 A `tcp` decoy never replies. An `http` decoy answers every request the same way, by asking for a username
 and password (HTTP Basic authentication), so every login looks wrong. It closes the connection after each
@@ -143,6 +145,10 @@ Kubernetes adds for services are ignored without a warning.
 
 If a decoy can't open its port, for example because another program uses it, the other decoys keep running.
 The log and every heartbeat say which decoy failed and why, and the agent tries again every 30 seconds.
+
+A decoy can also open its port, but then be unable to read what arrives there, for example because an attack used up all
+the files that the agent may open. The log and every heartbeat then say that it failed, with a reason such as
+`too many open files`, until it works again. If that happens, raise the limit, in Docker with `--ulimit nofile=65536`.
 
 If packet mode fails for another reason than a missing `NET_RAW`, the decoys keep running too. The log and
 every heartbeat say why. The agent doesn't try again until you restart it.

@@ -174,7 +174,7 @@ func TestOtherAnswersToAHitSetAside(t *testing.T) {
 	}
 }
 
-// The hits that were set aside also get a last chance when the agent stops.
+// The hits that were set aside also get a last chance when the agent stops, for as long as it has.
 func TestStoppingWithAHitSetAside(t *testing.T) {
 	for status, left := range map[int]int{200: 0, 500: 1} {
 		var stored []string
@@ -185,8 +185,12 @@ func TestStoppingWithAHitSetAside(t *testing.T) {
 			hub.set(always(status))
 			before := len(hub.sentHits())
 			stop()
-			if got := ids(hub.sentHits()[before:]); !reflect.DeepEqual(got, [][]string{{"broken"}}) {
-				t.Errorf("%d: sent %v, want one last try", status, got)
+			least, most := 1, 1
+			if left > 0 {
+				least, most = 4, 7 // The agent waits about a second between tries, and stops within flushTime.
+			}
+			if got := ids(hub.sentHits()[before:]); len(got) < least || len(got) > most || !slices.Equal(got[0], []string{"broken"}) {
+				t.Errorf("%d: sent %v, want the hit %d to %d times", status, got, least, most)
 			}
 			if waiting, _ := c.queue.counts(); waiting != left {
 				t.Errorf("%d: %d hits left, want %d", status, waiting, left)
@@ -195,6 +199,21 @@ func TestStoppingWithAHitSetAside(t *testing.T) {
 		if lost := strings.Contains(logged, "hits=1"); lost != (left == 1) {
 			t.Errorf("%d: wrong log: %s", status, logged)
 		}
+	}
+}
+
+// A hit that the hub can't handle must not use up the time that the others have when the agent stops.
+func TestStoppingWithABrokenHit(t *testing.T) {
+	var stored []string
+	logged := run(t, always(0), func(t *testing.T, c *Client, hub *fakeHub, stop func()) {
+		pileUp(c, hub, numbered(20), has("1", 500, &stored))
+		stop()
+		if waiting, _ := c.queue.counts(); waiting != 1 || !slices.Equal(stored, numbered(20)[1:]) {
+			t.Errorf("stored %v with %d left, want all but the broken hit, once and in order", stored, waiting)
+		}
+	})
+	if !strings.Contains(logged, "hits=1\n") {
+		t.Errorf("wrong log: %s", logged)
 	}
 }
 

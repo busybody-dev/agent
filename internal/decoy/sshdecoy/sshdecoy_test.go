@@ -9,11 +9,14 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +37,7 @@ func start(t *testing.T) (addr string, hits chan protocol.Hit) {
 	ctx, cancel := context.WithCancel(t.Context())
 	hits = make(chan protocol.Hit, 100)
 	done := make(chan error, 1)
-	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
+	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -182,6 +185,177 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+// offered returns what the decoy offers a client before it logs in, as OpenSSH's -vv option shows it.
+func offered(t *testing.T, addr string) (lists [][]string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
+	if _, err := io.WriteString(conn, "SSH-2.0-x\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	// The length of the packet and of its padding, the type of message, and a random cookie. Then come the lists, each
+	// with its length: how to exchange keys, the host keys, and for each direction the ciphers, MACs and compression.
+	header := make([]byte, 4+1+1+16)
+	if _, err := io.ReadFull(r, header); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		size := make([]byte, 4)
+		if _, err := io.ReadFull(r, size); err != nil {
+			t.Fatal(err)
+		}
+		list := make([]byte, binary.BigEndian.Uint32(size))
+		if _, err := io.ReadFull(r, list); err != nil {
+			t.Fatal(err)
+		}
+		lists = append(lists, strings.Split(string(list), ","))
+	}
+	return lists
+}
+
+// A scanner compares what a server offers with its version. The decoy must offer nothing that the real server doesn't,
+// in the same order.
+func TestOffersWhatOpenSSHDoes(t *testing.T) {
+	const (
+		// What OpenSSH 9.6p1 on Ubuntu 24.04 offers.
+		kex = "sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256," +
+			"ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512," +
+			"diffie-hellman-group18-sha512,diffie-hellman-group14-sha256,ext-info-s,kex-strict-s-v00@openssh.com"
+		hostKey = "rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519"
+		cipher  = "chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com"
+		mac     = "umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com," +
+			"hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1"
+		compression = "none,zlib@openssh.com"
+	)
+	// What the library doesn't have. If a new version of it does, offer that too and take it off this list.
+	missing := []string{"sntrup761x25519-sha512@openssh.com", "diffie-hellman-group18-sha512", "ext-info-s",
+		"umac-64-etm@openssh.com", "umac-128-etm@openssh.com", "hmac-sha1-etm@openssh.com", "umac-64@openssh.com",
+		"umac-128@openssh.com", "zlib@openssh.com"}
+	supported := ssh.SupportedAlgorithms()
+	for _, name := range slices.Concat(supported.KeyExchanges, supported.MACs) {
+		if slices.Contains(missing, name) {
+			t.Errorf("the library has %s now, so the decoy can offer it", name)
+		}
+	}
+
+	addr, hits := start(t)
+	got := offered(t, addr)
+	next(t, hits)
+	for i, real := range []string{kex, hostKey, cipher, cipher, mac, mac, compression, compression} {
+		want := slices.DeleteFunc(strings.Split(real, ","), func(name string) bool { return slices.Contains(missing, name) })
+		if !slices.Equal(got[i], want) {
+			t.Errorf("list %d:\ngot  %q\nwant %q", i, got[i], want)
+		}
+	}
+}
+
+// Everything the decoy offers has to work, or a client that picks it never gets to log in.
+func TestEveryAlgorithmWorks(t *testing.T) {
+	addr, hits := start(t)
+	try := func(config ssh.Config) {
+		t.Helper()
+		login(t, addr, &ssh.ClientConfig{Config: config, User: "root", Auth: []ssh.AuthMethod{ssh.Password("x")}})
+		nextLogin(t, hits)
+	}
+	for _, name := range keyExchanges {
+		try(ssh.Config{KeyExchanges: []string{name}})
+	}
+	for _, name := range ciphers {
+		try(ssh.Config{Ciphers: []string{name}})
+	}
+	for _, name := range macs {
+		try(ssh.Config{Ciphers: []string{ssh.CipherAES128CTR}, MACs: []string{name}})
+	}
+}
+
+// fakeKey is a key that the library can't read. The client sends it anyway.
+type fakeKey struct {
+	kind string
+	data []byte
+}
+
+func (k fakeKey) Type() string                        { return k.kind }
+func (k fakeKey) Marshal() []byte                     { return k.data }
+func (k fakeKey) Verify([]byte, *ssh.Signature) error { return nil }
+func (k fakeKey) PublicKey() ssh.PublicKey            { return k }
+func (k fakeKey) Sign(io.Reader, []byte) (*ssh.Signature, error) {
+	return &ssh.Signature{Format: k.kind}, nil
+}
+
+// The library refuses these keys before the decoy gets to see them. The attempts still count.
+func TestKeysTheLibraryCannotRead(t *testing.T) {
+	addr, hits := start(t)
+	good := newSigner(t)
+	login(t, addr, &ssh.ClientConfig{User: "git", Auth: []ssh.AuthMethod{ssh.PublicKeys(
+		fakeKey{"ssh-dss", []byte("a DSA key")}, good, fakeKey{ssh.KeyAlgoED25519, []byte("garbage")})}})
+	for i, key := range [][]byte{{}, good.PublicKey().Marshal(), {}} {
+		want := protocol.Login{Method: protocol.PublicKeyLogin, User: []byte("git"), PublicKey: key}
+		if got := nextLogin(t, hits); !reflect.DeepEqual(got, want) {
+			t.Errorf("attempt %d: got %+v, want %+v", i+1, got, want)
+		}
+	}
+}
+
+// RSA keys of old clients use SHA-1. A real server refuses those, and so does the decoy, but it wants to know the key.
+func TestRecordsOldRSAKeys(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := ssh.NewSignerWithAlgorithms(signer.(ssh.AlgorithmSigner), []string{ssh.KeyAlgoRSA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, hits := start(t)
+	login(t, addr, &ssh.ClientConfig{User: "root", Auth: []ssh.AuthMethod{ssh.PublicKeys(old)}})
+	if got := nextLogin(t, hits).PublicKey; !bytes.Equal(got, signer.PublicKey().Marshal()) {
+		t.Errorf("key = %x, want %x", got, signer.PublicKey().Marshal())
+	}
+}
+
+// fakeMeta is a client that offers a username.
+type fakeMeta struct{ ssh.ConnMetadata }
+
+func (fakeMeta) User() string { return "root" }
+
+// The library can refuse a key for another reason after the decoy has reported it. That's still one attempt.
+func TestEveryKeyIsReportedOnce(t *testing.T) {
+	var got []protocol.Login
+	config := serverConfig(nil, func(l protocol.Login) { got = append(got, l) })
+	key, other := newSigner(t).PublicKey(), errors.New("another reason")
+	log := func(method string, err error) { config.AuthLogCallback(fakeMeta{}, method, err) }
+	offer := func() {
+		if _, err := config.PublicKeyCallback(fakeMeta{}, key); err != errRefused {
+			t.Errorf("err = %v, want every key refused", err)
+		}
+	}
+	log("none", ssh.ErrNoAuth)
+	log("keyboard-interactive", other)
+	offer()
+	log("publickey", errRefused)
+	log("publickey", errRefused) // The library remembers what the decoy said about this key.
+	offer()
+	log("publickey", other)
+	if len(got) != 2 {
+		t.Errorf("%d attempts reported, want 2", len(got))
+	}
+	log("publickey", other)
+	if len(got) != 3 || len(got[2].PublicKey) != 0 || string(got[2].User) != "root" {
+		t.Errorf("reported %+v, want one more attempt, without a key", got)
+	}
+}
+
 func TestNotSSH(t *testing.T) {
 	for name, sent := range map[string]string{
 		"HTTP":          "GET / HTTP/1.1\r\n\r\n",
@@ -212,7 +386,7 @@ func TestHostKeys(t *testing.T) {
 	seen := map[string][]byte{}
 	for range 2 { // Two decoys of the same agent.
 		addr, hits := start(t)
-		for _, algorithm := range []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoECDSA256, ssh.KeyAlgoED25519} {
+		for _, algorithm := range []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoECDSA256, ssh.KeyAlgoED25519} {
 			login(t, addr, &ssh.ClientConfig{
 				HostKeyAlgorithms: []string{algorithm},
 				HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
@@ -226,8 +400,8 @@ func TestHostKeys(t *testing.T) {
 			next(t, hits)
 		}
 	}
-	if len(seen) != 3 {
-		t.Errorf("%d kinds of key, want 3", len(seen))
+	if len(seen) != 4 || !bytes.Equal(seen[ssh.KeyAlgoRSASHA512], seen[ssh.KeyAlgoRSASHA256]) {
+		t.Errorf("%d kinds of key, want 4, of which 2 are for the same RSA key", len(seen))
 	}
 }
 
