@@ -90,16 +90,16 @@ One hit per TCP connection, UDP datagram or HTTP request.
 | `duration_ms`     | How long the connection was open. TCP and HTTP only                            |
 | `partial`         | `true` when the connection is still open. See below                            |
 
-The agent closes the connection after each HTTP request. A connection that closes before a whole request
-arrives is still a hit, with whatever was sent.
+The agent closes the connection after each HTTP request. If a request holds a login, it's in the
+`Authorization` header of the captured request. A connection that closes before a whole request arrives is
+still a hit, with whatever was sent.
 
 UDP hits always have `claimed: true`, because UDP has no handshake.
 
 **Partial hits.** A client can hold a connection open for a long time, and the alert shouldn't wait for
 it. If a TCP connection is still open after 2 seconds, or an HTTP request still hasn't fully arrived, the
-agent sends the hit straight away with
-`partial: true`. When the connection closes, it sends the complete hit with the same `id` and without
-`partial`.
+agent sends the hit straight away with `partial: true`. When the connection closes, it sends the complete
+hit with the same `id` and without `partial`.
 
 ### SSH
 
