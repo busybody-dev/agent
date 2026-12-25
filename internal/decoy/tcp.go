@@ -120,7 +120,7 @@ func newConn(kind string, conn net.Conn, report func(protocol.Hit)) *Conn {
 	c.hit.Via = protocol.Listener
 	c.hit.Source.IP, c.hit.Source.Port = TCPEndpoint(conn.RemoteAddr())
 	c.hit.Dest.IP, c.hit.Dest.Port = TCPEndpoint(conn.LocalAddr())
-	c.hit.Dest.Proto = "tcp"
+	c.hit.Dest.Proto = protocol.TCP
 	c.hit.Decoy = &protocol.Decoy{Type: kind, Port: c.hit.Dest.Port}
 	_ = conn.SetReadDeadline(c.started.Add(partialAfter))
 	_ = conn.SetWriteDeadline(c.started.Add(maxDuration))

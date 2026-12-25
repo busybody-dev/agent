@@ -45,7 +45,7 @@ func (h handler) Handle(p packet.Packet) {
 	}
 	// Nothing proves the address yet, so anyone can fake it.
 	hit.Source = protocol.Source{IP: p.Source, Port: from, Claimed: true}
-	hit.Dest = protocol.Dest{IP: p.Dest, Port: to, Proto: "tcp"}
+	hit.Dest = protocol.Dest{IP: p.Dest, Port: to, Proto: protocol.TCP}
 	hit.Detail = protocol.SYN{TTL: p.TTL, Window: binary.BigEndian.Uint16(p.Header[14:])}
 	h.report(hit)
 }

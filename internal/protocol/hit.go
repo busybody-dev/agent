@@ -52,8 +52,17 @@ type Source struct {
 type Dest struct {
 	IP    netip.Addr `json:"ip"`
 	Port  uint16     `json:"port,omitempty"`
-	Proto string     `json:"proto"`
+	Proto Proto      `json:"proto"`
 }
+
+// Proto is the kind of traffic a hit came in on.
+type Proto string
+
+const (
+	TCP  Proto = "tcp"
+	UDP  Proto = "udp"
+	ICMP Proto = "icmp"
+)
 
 // Capture is the detail of a TCP connection, UDP datagram or HTTP request.
 type Capture struct {

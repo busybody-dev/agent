@@ -78,7 +78,7 @@ func (d *Decoy) hit(from netip.AddrPort, to netip.Addr, data []byte) protocol.Hi
 	hit.Decoy = &protocol.Decoy{Type: "udp", Port: d.port}
 	// UDP has no handshake, so anyone can fake the source address.
 	hit.Source = protocol.Source{IP: decoy.PlainIP(from.Addr()), Port: from.Port(), Claimed: true}
-	hit.Dest = protocol.Dest{IP: to, Port: d.port, Proto: "udp"}
+	hit.Dest = protocol.Dest{IP: to, Port: d.port, Proto: protocol.UDP}
 	// Copied, because the next datagram overwrites data.
 	hit.Detail = protocol.Capture{BytesIn: len(data), Bytes: bytes.Clone(data)}
 	return hit

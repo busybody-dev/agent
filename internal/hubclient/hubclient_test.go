@@ -9,8 +9,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -789,6 +792,60 @@ func TestParseRetryAfter(t *testing.T) {
 		if got, ok := parseRetryAfter(value, now); got != want || ok != (want != 0) {
 			t.Errorf("parseRetryAfter(%q) = %v, %v; want %v", value, got, ok, want)
 		}
+	}
+}
+
+// The agent must do what the table in the docs says for every status.
+func TestAnswersMatchDocs(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]kind{
+		"Removes them from its queue": accepted,
+		"Splits the batch in half and tries each part, until only the invalid events are left. Drops those": refused,
+		"Splits the batch. Drops a single event that is still too large":                                    refused,
+		"Keeps its hits and tries again every minute":                                                       rejected,
+		"Waits as long as `Retry-After` says, up to 5 minutes":                                              slowDown,
+		"Tries again after 1 second, doubling up to 60 seconds, with some random variation":                 temporary,
+	}
+	const other = "Anything else, or no answer"
+	documented := map[string]kind{}
+	_, section, _ := strings.Cut(string(doc), "\n## Responses\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, row := range regexp.MustCompile(`(?m)^\| (.+?) +\| .+? +\| (.+?) +\|$`).FindAllStringSubmatch(section, -1)[2:] {
+		action, ok := actions[row[2]]
+		if !ok {
+			t.Errorf("this test doesn't know what the agent should do for %q", row[2])
+		}
+		for _, status := range strings.Split(row[1], ", `") {
+			documented[strings.Trim(strings.TrimPrefix(status, "Any "), "`")] = action
+		}
+	}
+	if _, ok := documented[other]; !ok {
+		t.Errorf("the docs have no row for %q", other)
+	}
+	for status := range 1000 {
+		want, ok := documented[strconv.Itoa(status)]
+		if !ok {
+			want, ok = documented[fmt.Sprintf("%dxx", status/100)]
+		}
+		if !ok {
+			want = documented[other]
+		}
+		if got := classify(status, "7", time.Now()).kind; got != want {
+			t.Errorf("status %d: got kind %d, and the docs say %d", status, got, want)
+		}
+		if want == slowDown {
+			want = temporary
+		}
+		if got := classify(status, "", time.Now()).kind; got != want {
+			t.Errorf("status %d without Retry-After: got kind %d, and the docs say %d", status, got, want)
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Fields(section), " "),
+		"Without `Retry-After`, `429` and `503` are treated as temporary problems.") {
+		t.Error("the docs don't say what the agent does without Retry-After")
 	}
 }
 

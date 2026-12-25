@@ -80,7 +80,7 @@ func newHit(p packet.Packet) protocol.Hit {
 	hit := protocol.NewHit(p.Time)
 	hit.Via = protocol.Packet
 	hit.Source = protocol.Source{IP: p.Source, Claimed: true}
-	hit.Dest = protocol.Dest{IP: p.Dest, Proto: "icmp"}
+	hit.Dest = protocol.Dest{IP: p.Dest, Proto: protocol.ICMP}
 	return hit
 }
 

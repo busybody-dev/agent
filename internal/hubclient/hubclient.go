@@ -35,9 +35,10 @@ const (
 	maxRetryAfter = 5 * time.Minute
 	// flushTime is how long the agent keeps trying to send the last hits when it stops.
 	flushTime = 5 * time.Second
-	// idleTime is how long the client waits for a hit before it says that it still works.
-	idleTime = time.Minute
 )
+
+// idleTime is how long the client waits for a hit before it says that it still works.
+const idleTime = time.Minute
 
 // The parts of the client that can get stuck.
 const (

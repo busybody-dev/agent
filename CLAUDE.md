@@ -160,6 +160,8 @@ Its values have the same names as the agent's settings, so a new setting is adde
 - **The agent and its docs always match.** Before changing how the agent behaves, read what the docs say
   about it. Then make the code match the docs, or update the docs in the same change. If it isn't clear
   which one is right, ask.
+- **Tests check that they match.** A field, setting, default, value or limit that differs between the code and the
+  protocol or configuration docs fails the pipeline, and so does a new one that the docs don't have.
 - The docs in this repo cover the agent only: installing, configuring and running it, its decoys, and
   the protocol it speaks. Docs for the hub and the rest of Busybody live elsewhere, so link to them
   instead of copying them here.
