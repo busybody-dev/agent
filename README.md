@@ -18,8 +18,8 @@ opens the decoys and reports everything that touches them.
 
 ## Who it's for
 
-Anyone who runs a network and has no time to watch it: small IT and security teams, people who run Kubernetes
-clusters, and home labs. It's made for the inside of a network, where a single touch means something.
+IT, security and platform teams who run a company's network or Kubernetes clusters, and have no time to watch them all
+day. It's made for the inside of a network, where a single touch means something.
 
 - **It never plays along.** It refuses every login and runs nothing, so there is no fake system for an attacker to
   break out of. If you want to study what attackers do once they're in, you need another kind of honeypot.
