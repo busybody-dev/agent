@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -30,7 +31,7 @@ func start(t *testing.T) (port string, hits chan protocol.Hit, stop func() error
 	ctx, cancel := context.WithCancel(t.Context())
 	hits = make(chan protocol.Hit, 1000)
 	done := make(chan error, 1)
-	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
+	go func() { done <- d.Serve(ctx, func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 	return fmt.Sprint(d.port), hits, func() error {
 		cancel()
 		return <-done
@@ -184,7 +185,7 @@ func TestDropped(t *testing.T) {
 	recorded := make(chan struct{}, count)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- flooded.Serve(ctx, func(protocol.Hit) { recorded <- struct{}{} }) }()
+	go func() { done <- flooded.Serve(ctx, func(protocol.Hit) { recorded <- struct{}{} }, func(error) {}) }()
 	for range count - dropped {
 		select {
 		case <-recorded:
@@ -222,7 +223,7 @@ func TestStoppingFreesThePort(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := d.Serve(ctx, func(protocol.Hit) {}); err != nil {
+	if err := d.Serve(ctx, func(protocol.Hit) {}, func(error) {}); err != nil {
 		t.Errorf("Serve() = %v", err)
 	}
 	again, err := Listen(d.port)
@@ -241,6 +242,8 @@ type fakeConn struct {
 	close  func()
 	// beforeRead runs just before a datagram is handed out, if set.
 	beforeRead func()
+	// troubles are what Serve said about failures that last.
+	troubles []error
 }
 
 func newFakeConn() *fakeConn {
@@ -279,7 +282,8 @@ func serve(t *testing.T, test func(c *fakeConn, cancel func())) (hits []protocol
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
-			done <- (&Decoy{conn: c, port: 161}).Serve(ctx, func(h protocol.Hit) { hits = append(hits, h) })
+			done <- (&Decoy{conn: c, port: 161}).Serve(ctx, func(h protocol.Hit) { hits = append(hits, h) },
+				func(err error) { c.troubles = append(c.troubles, err) })
 		}()
 		test(c, cancel)
 		begin := time.Now()
@@ -300,6 +304,10 @@ func TestReadFailures(t *testing.T) {
 		}
 		c.queue <- "first"
 		waited = time.Since(begin)
+		synctest.Wait()
+		if want := []error{syscall.ENOMEM, nil}; !slices.Equal(c.troubles, want) {
+			t.Errorf("troubles = %v, want %v", c.troubles, want)
+		}
 
 		// After a success, the wait starts small again.
 		c.queue <- syscall.ENOMEM

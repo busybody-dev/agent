@@ -301,7 +301,7 @@ func TestAgentThatCannotStart(t *testing.T) {
 // deafDecoy never stops, not even when it's told to.
 type deafDecoy struct{ started chan struct{} }
 
-func (d deafDecoy) Serve(context.Context, func(protocol.Hit)) error {
+func (d deafDecoy) Serve(context.Context, func(protocol.Hit), func(error)) error {
 	close(d.started)
 	select {}
 }

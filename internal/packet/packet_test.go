@@ -7,12 +7,14 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/busybody-dev/agent/internal/decoy"
 	"github.com/busybody-dev/agent/internal/protocol"
 	"github.com/busybody-dev/agent/internal/socket"
 )
@@ -66,9 +68,10 @@ func ipv4(ttl uint8, header ...byte) []byte {
 }
 
 // serve runs packet mode with two fake sockets on a fake clock. It returns the TTLs of the reported packets.
-func serve(t *testing.T, test func(first, second *fakeConn, stop func())) (ttls []uint16, handlersStopped int32, err error) {
+func serve(t *testing.T, trouble func(error), test func(first, second *fakeConn, stop func())) (ttls []uint16, handlersStopped int32, err error) {
 	t.Helper()
 	var stopped atomic.Int32
+	var mu sync.Mutex
 	synctest.Test(t, func(t *testing.T) {
 		kind := Kind{Start: func(report func(protocol.Hit)) Handler {
 			return fakeHandler{report, &stopped}
@@ -85,7 +88,11 @@ func serve(t *testing.T, test func(first, second *fakeConn, stop func())) (ttls 
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			err = m.Serve(ctx, func(h protocol.Hit) { ttls = append(ttls, h.Source.Port) })
+			err = m.Serve(ctx, func(h protocol.Hit) {
+				mu.Lock()
+				defer mu.Unlock()
+				ttls = append(ttls, h.Source.Port)
+			}, trouble)
 		}()
 		test(conns[0], conns[1], cancel)
 		<-done
@@ -97,7 +104,7 @@ func serve(t *testing.T, test func(first, second *fakeConn, stop func())) (ttls 
 }
 
 func TestServe(t *testing.T) {
-	ttls, stopped, err := serve(t, func(first, _ *fakeConn, stop func()) {
+	ttls, stopped, err := serve(t, func(error) {}, func(first, _ *fakeConn, stop func()) {
 		first.queue <- ipv4(1, 8)
 		first.queue <- ipv4(2, 9) // Another kind.
 		first.queue <- ipv4(3)    // Nothing after the IP header.
@@ -116,7 +123,7 @@ func TestServe(t *testing.T) {
 
 // A failure that passes must not stop packet mode, or use up the CPU.
 func TestReadFailures(t *testing.T) {
-	ttls, _, err := serve(t, func(first, _ *fakeConn, stop func()) {
+	ttls, _, err := serve(t, func(error) {}, func(first, _ *fakeConn, stop func()) {
 		for range 20 {
 			first.queue <- syscall.ENOMEM
 		}
@@ -136,9 +143,37 @@ func TestReadFailures(t *testing.T) {
 	}
 }
 
+// Each socket can fail by itself. Packet mode only works again when all of them do.
+func TestTroubleWithSeveralSockets(t *testing.T) {
+	var troubles []string
+	trouble := func(err error) {
+		if err == nil {
+			err = errors.New("none")
+		}
+		troubles = append(troubles, decoy.Reason(err))
+	}
+	_, _, err := serve(t, trouble, func(first, second *fakeConn, stop func()) {
+		for range 12 {
+			first.queue <- syscall.ENOMEM
+		}
+		first.queue <- ipv4(1, 8) // After the second one failed.
+		time.Sleep(time.Second)
+		for range 20 {
+			second.queue <- syscall.ENOBUFS
+		}
+		second.queue <- ipv4(2, 8)
+		time.Sleep(time.Minute)
+		stop()
+	})
+	want := []string{"cannot allocate memory", "cannot allocate memory", "no buffer space available", "none"}
+	if !slices.Equal(troubles, want) || err != nil {
+		t.Errorf("troubles = %q, err = %v; want %q", troubles, err, want)
+	}
+}
+
 // If one socket stops working, packet mode must say so instead of working by half.
 func TestSocketClosedUnexpectedly(t *testing.T) {
-	_, stopped, err := serve(t, func(first, _ *fakeConn, _ func()) { _ = first.Close() })
+	_, stopped, err := serve(t, func(error) {}, func(first, _ *fakeConn, _ func()) { _ = first.Close() })
 	if !errors.Is(err, net.ErrClosed) || stopped != 2 {
 		t.Errorf("err = %v with %d handlers stopped, want %v and 2", err, stopped, net.ErrClosed)
 	}

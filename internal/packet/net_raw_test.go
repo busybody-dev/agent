@@ -43,7 +43,7 @@ func start(t *testing.T, open func(...packet.Kind) (*packet.Mode, error), before
 	hits := make(chan protocol.Hit, 10_000)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- m.Serve(ctx, func(h protocol.Hit) { hits <- h }) }()
+	go func() { done <- m.Serve(ctx, func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 	return m, func() []protocol.Hit {
 		t.Helper()
 		time.Sleep(100 * time.Millisecond) // Until everything that was sent has been read.

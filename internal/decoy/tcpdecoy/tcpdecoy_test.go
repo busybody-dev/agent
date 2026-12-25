@@ -19,7 +19,7 @@ func TestRecordsWithoutReplying(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits := make(chan protocol.Hit, 10)
-	go func() { _ = d.Serve(t.Context(), func(h protocol.Hit) { hits <- h }) }()
+	go func() { _ = d.Serve(t.Context(), func(h protocol.Hit) { hits <- h }, func(error) {}) }()
 
 	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(d.Port())}
 	conn, err := net.DialTCP("tcp", nil, addr)
@@ -58,7 +58,7 @@ func TestListenOnATakenPort(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	defer func() { _ = taken.Serve(ctx, nil) }()
+	defer func() { _ = taken.Serve(ctx, nil, nil) }()
 	if _, err := Listen(taken.Port()); err == nil || decoy.Reason(err) != "address in use" {
 		t.Errorf("Listen() = %v, want address in use", err)
 	}

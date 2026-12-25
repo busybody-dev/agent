@@ -627,34 +627,63 @@ func TestHangingHeartbeat(t *testing.T) {
 	})
 }
 
+// recovers returns answers from a hub that has a problem a few times, and then works.
+func recovers(status int, retryAfter string, times int) func(request) (int, string) {
+	return func(request) (int, string) {
+		if times--; times >= 0 {
+			return status, retryAfter
+		}
+		return 200, ""
+	}
+}
+
+// breaks returns answers from a hub that accepts one request, and then has a problem.
+func breaks() func(request) (int, string) {
+	accepted := false
+	return func(request) (int, string) {
+		if !accepted {
+			accepted = true
+			return 200, ""
+		}
+		return 500, ""
+	}
+}
+
+// The agent has a few seconds to send what's left, however long the hub has had a problem.
 func TestStopping(t *testing.T) {
 	for name, tt := range map[string]struct {
-		answer int
-		took   time.Duration
-		lost   bool
+		answer func(request) (int, string)
+		// Stopping takes this long. The waits between attempts are random.
+		least, most time.Duration
+		left        int
 	}{
-		"hub works": {200, 0, false},
-		"hub fails": {500, 0, true},
-		"hub hangs": {hang, flushTime, true},
+		"hub works":                 {always(200), 0, 0, 0},
+		"hub fails":                 {always(500), flushTime - 1200*time.Millisecond, flushTime, 23},
+		"hub can't be reached":      {always(0), flushTime - 1200*time.Millisecond, flushTime, 23},
+		"hub hangs":                 {always(hang), flushTime, flushTime, 23},
+		"token is rejected":         {always(401), 0, 0, 23}, // The next attempt would come too late.
+		"hub wants a long wait":     {func(request) (int, string) { return 429, "5" }, 0, 0, 23},
+		"hub wants a short wait":    {recovers(429, "2", 2), 4 * time.Second, 4 * time.Second, 0},
+		"hub recovers":              {recovers(500, "", 2), 1600 * time.Millisecond, 2400 * time.Millisecond, 0},
+		"hub works, and then fails": {breaks(), flushTime - 1200*time.Millisecond, flushTime, 9},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logged := run(t, always(500), func(t *testing.T, c *Client, hub *fakeHub, stop func()) {
-				pileUp(c, hub, []string{"1", "2", "3"}, always(tt.answer))
+				pileUp(c, hub, []string{"1", "2", "3"}, tt.answer)
 				for i := range 20 {
 					c.Report(hit(fmt.Sprint("big", i), protocol.MaxCapture)) // More than fits in one request.
 				}
 				begin := time.Now()
 				stop()
-				if took := time.Since(begin); took != tt.took {
-					t.Errorf("stopping took %v, want %v", took, tt.took)
+				if took := time.Since(begin); took < tt.least || took > tt.most {
+					t.Errorf("stopping took %v, want %v to %v", took, tt.least, tt.most)
 				}
-				waiting, _ := c.queue.counts()
-				if want := map[bool]int{false: 0, true: 23}[tt.lost]; waiting != want {
-					t.Errorf("%d hits left, want %d", waiting, want)
+				if waiting, _ := c.queue.counts(); waiting != tt.left {
+					t.Errorf("%d hits left, want %d", waiting, tt.left)
 				}
 			})
-			if got := strings.Contains(logged, "hits=23"); got != tt.lost {
-				t.Errorf("lost hits in the log: %v, want %v: %s", got, tt.lost, logged)
+			if tt.left > 0 != strings.Contains(logged, fmt.Sprintf("hits=%d\n", tt.left)) || tt.left == 0 && strings.Contains(logged, "are lost") {
+				t.Errorf("want %d lost hits in the log: %s", tt.left, logged)
 			}
 		})
 	}

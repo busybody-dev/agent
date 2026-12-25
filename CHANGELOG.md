@@ -4,6 +4,21 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Fixed: a heartbeat could get lost, or a hit arrive later, when the hub closed a connection just as the agent used it
+  again. The log then wrongly said that the hub can't be reached.
+- Fixed: a decoy that couldn't take connections, because the agent had too many open files, still counted as listening.
+  The log and the heartbeats now say that it failed, and why. The same goes for packet mode, as a warning.
+- Fixed: the `ssh` decoy didn't report a login with a key that it can't read, such as a DSA key. It now does, with the
+  username and an empty `public_key_b64`.
+- The `ssh` decoy is harder to recognise. It now offers the same algorithms as the OpenSSH version it claims to be, in
+  the same order, except for a few that it doesn't have. It no longer offers old ones that use SHA-1 and that version
+  doesn't have, so a very old SSH client may not get as far as a login.
+- Fixed: the `http` decoy didn't recognise a login with more than one space after `Basic`, or after an `Authorization`
+  header of another kind.
+- Fixed: when the agent stops, it now tries for up to 5 seconds to send the hits that are left, as the docs say. It used
+  to give up after the first failure.
+- The [protocol](docs/protocol.md) now says that heartbeats ignore `Retry-After`, and how the agent counts pings from more
+  than 10000 sources at once.
 - Fixed: on a connection too slow to send a full batch of hits within 10 seconds, the agent kept sending the same batch
   and no hit got through any more. After a problem it now starts again with one hit, and sends more as they arrive.
 - Fixed: one hit that the hub answers with a `5xx` error no longer holds up all others. They go first, and the agent
