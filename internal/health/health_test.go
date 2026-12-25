@@ -80,10 +80,13 @@ func TestPause(t *testing.T) {
 	}
 }
 
+// place returns an address for the healthcheck command that no other test uses, not even one in another run.
+func place(t *testing.T) string { return fmt.Sprintf("@%s %d", t.Name(), os.Getpid()) }
+
 // serve answers health checks for m, and returns the address.
 func serve(t *testing.T, m *Monitor) string {
 	t.Helper()
-	address := "@" + t.Name()
+	address := place(t)
 	socket, err := Listen(address)
 	if err != nil {
 		t.Fatal(err)
@@ -117,18 +120,18 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheckWithoutAnAgent(t *testing.T) {
-	if err := Check("@" + t.Name()); err == nil || err.Error() != "no agent is running here" {
+	if err := Check(place(t)); err == nil || err.Error() != "no agent is running here" {
 		t.Errorf("Check() = %v", err)
 	}
 }
 
 func TestCheckWithoutAnAnswer(t *testing.T) {
-	socket, err := Listen("@" + t.Name()) // Nothing reads from it.
+	socket, err := Listen(place(t)) // Nothing reads from it.
 	if err != nil {
 		t.Fatal(err)
 	}
 	begin := time.Now()
-	if err := check("@"+t.Name(), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
+	if err := check(place(t), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
 		t.Errorf("Check() = %v", err)
 	}
 	if took := time.Since(begin); took > 5*time.Second {
@@ -136,7 +139,7 @@ func TestCheckWithoutAnAnswer(t *testing.T) {
 	}
 
 	// The socket holds only a few questions. After that, even asking takes too long.
-	conn, err := net.Dial("unixgram", "@"+t.Name())
+	conn, err := net.Dial("unixgram", place(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +148,7 @@ func TestCheckWithoutAnAnswer(t *testing.T) {
 	for err == nil {
 		_, err = conn.Write([]byte("?"))
 	}
-	if err := check("@"+t.Name(), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
+	if err := check(place(t), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
 		t.Errorf("Check() = %v", err)
 	}
 	_ = socket.Close()
@@ -193,7 +196,8 @@ func TestAnswersThatNobodyReads(t *testing.T) {
 	if _, err := fmt.Sscan(string(limit), &queue); err != nil {
 		t.Fatal(err)
 	}
-	for range queue + 2 {
+	// All waiting answers together can only use so much memory, so there's a limit to how greedy this can be.
+	for range min(queue, 100) + 2 {
 		if _, err := greedy.WriteToUnix([]byte("?"), &net.UnixAddr{Net: "unixgram", Name: address}); err != nil {
 			t.Fatal(err)
 		}
@@ -235,6 +239,10 @@ func TestAnswersWithoutFileHandles(t *testing.T) {
 	if n, err := conn.Read(buf); err != nil || string(buf[:n]) != healthy {
 		t.Errorf("answer = %q, %v", buf[:n], err)
 	}
+}
+
+func TestAnswerOnAClosedSocket(t *testing.T) {
+	NewMonitor().Answer(&net.UnixConn{}) // It returns instead of crashing.
 }
 
 func TestAddress(t *testing.T) {

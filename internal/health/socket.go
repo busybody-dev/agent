@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -35,15 +36,25 @@ func Listen(address string) (*net.UnixConn, error) {
 // Answer answers healthcheck commands until the socket is closed. It uses no file handles, so it still works
 // when an attack on the decoys has used them all.
 func (m *Monitor) Answer(socket *net.UnixConn) {
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return
+	}
 	buf := make([]byte, 1)
 	for {
 		_, from, err := socket.ReadFromUnix(buf)
 		if err != nil {
 			return
 		}
-		// Whoever asks may never read the answer, and must not hold up the next one.
-		_ = socket.SetWriteDeadline(time.Now().Add(time.Second))
-		_, _ = socket.WriteToUnix([]byte(m.answer()), from)
+		if from == nil {
+			continue // There is nowhere to send the answer.
+		}
+		// Whoever asks may never read the answer, and must not hold up the next one. So this doesn't wait for
+		// room: if there is none, the answer is lost.
+		_ = raw.Write(func(fd uintptr) bool {
+			_ = syscall.Sendto(int(fd), []byte(m.answer()), syscall.MSG_DONTWAIT, &syscall.SockaddrUnix{Name: from.Name})
+			return true
+		})
 	}
 }
 

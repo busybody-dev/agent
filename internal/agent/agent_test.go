@@ -88,10 +88,13 @@ func freePort(t *testing.T) uint16 {
 	return 0
 }
 
+// place returns an address for the healthcheck command that no other test uses, not even one in another run.
+func place(t *testing.T) string { return fmt.Sprintf("@%s %d", t.Name(), os.Getpid()) }
+
 // runHere runs an agent that answers the healthcheck command in a place of its own, because the tests of other
 // packages run agents at the same time.
 func runHere(ctx context.Context, t *testing.T, cfg config.Config, logged io.Writer) error {
-	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)), health.NewMonitor(), "@"+t.Name(), stopTime)
+	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)), health.NewMonitor(), place(t), stopTime)
 }
 
 func local(port uint16) string { return fmt.Sprint("127.0.0.1:", port) }
@@ -153,7 +156,7 @@ func TestAgent(t *testing.T) {
 	}
 
 	beat := next()
-	if err := health.Check("@" + t.Name()); err != nil {
+	if err := health.Check(place(t)); err != nil {
 		t.Errorf("a failed decoy isn't a reason to restart, but the health check says: %v", err)
 	}
 	decoys := []map[string]any{
@@ -269,7 +272,7 @@ func TestAgentWithoutAHub(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := health.Check("@" + t.Name()); err != nil {
+	if err := health.Check(place(t)); err != nil {
 		t.Errorf("an unreachable hub isn't a reason to restart, but the health check says: %v", err)
 	}
 	conn, err := net.Dial("tcp", local(port))
@@ -339,7 +342,7 @@ func TestStuckAgent(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), monitor, "@"+t.Name(), 200*time.Millisecond)
+				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), monitor, place(t), 200*time.Millisecond)
 			}()
 			select {
 			case err := <-done:
@@ -355,7 +358,7 @@ func TestStuckAgent(t *testing.T) {
 
 // Without the healthcheck command the agent still works, but it has to say so.
 func TestHealthcheckAddressInUse(t *testing.T) {
-	socket, err := health.Listen("@" + t.Name())
+	socket, err := health.Listen(place(t))
 	if err != nil {
 		t.Fatal(err)
 	}
