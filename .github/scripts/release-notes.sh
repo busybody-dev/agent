@@ -12,4 +12,6 @@ fi
 if [ -z "${notes//[[:space:]]/}" ]; then
   notes="Nothing changed for the people who run the agent."
 fi
-echo "$notes"
+# On a release page, a link must be complete, and every line ending shows, so join the lines that were wrapped.
+awk '/^  [^ -]/ { sub(/^ +/, " "); printf "%s", $0; next } { printf "%s%s", (NR > 1 ? "\n" : ""), $0 } END { print "" }' <<<"$notes" |
+  sed "s#](\([^):]*\))#](https://github.com/busybody-dev/agent/blob/main/\1)#g"

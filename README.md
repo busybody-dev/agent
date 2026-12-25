@@ -40,6 +40,9 @@ cosign verify ghcr.io/busybody-dev/agent:latest \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+The Go version and the certificate authorities update by themselves: a daily job runs new ones through the
+same tests, and releases them if they pass.
+
 `cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOM, the list of
 everything inside.
 

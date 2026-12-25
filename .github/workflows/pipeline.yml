@@ -7,6 +7,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_dispatch: # Only for update.yml.
 
 permissions:
   contents: read
@@ -138,7 +139,7 @@ jobs:
   release:
     name: Release
     needs: [build, test-image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' # Never true for a pull request.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # One at a time, so that "latest" never goes back to an older version.

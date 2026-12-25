@@ -1,0 +1,37 @@
+# Keeps the pinned base image up to date by itself: the Go version, and the certificate authorities in our image.
+# An update goes through the whole pipeline, and is released only if it passes.
+name: Update
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update
+
+jobs:
+  update:
+    name: Update the base image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # Push the update.
+      actions: write # Start the pipeline.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Look for updates
+        run: .github/scripts/update-base.sh
+      - name: Test and release them
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            gh auth setup-git
+            .github/scripts/publish-update.sh
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

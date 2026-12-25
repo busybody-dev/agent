@@ -138,6 +138,8 @@ One pipeline runs on every push and every pull request. Each stage starts only i
 - Only the pipeline publishes, and a released version is never overwritten.
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
   caught it, and let the pipeline release a newer version.
+- Pinned base images update themselves: a scheduled workflow moves them to the newest version, runs the whole
+  pipeline on that, and releases it only if it passes.
 - Pin third-party actions by commit SHA, and give each job only the permissions it needs.
 
 ## Docs and release notes
