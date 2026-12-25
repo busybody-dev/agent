@@ -314,7 +314,6 @@ func checkFromDevice(t *testing.T, h *hub) {
 
 // TestDocsReleased runs the commands that only work on what's released, so it runs after a release.
 func TestDocsReleased(t *testing.T) {
-	const image = "ghcr.io/busybody-dev/agent:latest"
 	command := example(t, "README.md", verify)
 	mustShell(t, "", command)
 	docsSay(t, "`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs")
