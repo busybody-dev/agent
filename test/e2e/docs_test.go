@@ -229,10 +229,13 @@ func waitForHit(t *testing.T, h *hub, agent string, port int) {
 	})
 }
 
-// touch connects to the ssh decoy that an example publishes.
-func touch(t *testing.T) {
+// published is where an example publishes its ssh decoy.
+const published = "127.0.0.1:2222"
+
+// touch connects to an ssh decoy.
+func touch(t *testing.T, decoy string) {
 	t.Helper()
-	conn, err := net.Dial("tcp", "127.0.0.1:2222")
+	conn, err := net.Dial("tcp", decoy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +300,7 @@ func checkFromDevice(t *testing.T, h *hub) {
 	onDevice := newDevice(t)
 
 	docsSay(t, "a login through `localhost` shows\nDocker's internal address as the source")
-	touch(t)
+	touch(t, published)
 	hits(t, h, "listener", gatewayOf(t, "bridge"))
 
 	docsSay(t, "A scan of `localhost` never reaches the agent")
@@ -391,6 +394,43 @@ func TestDocsConfiguration(t *testing.T) {
 	}
 }
 
+// An attack that uses up all the files the agent may open blinds its decoys, unless the limit is as high as the docs say.
+func TestDocsOpenFiles(t *testing.T) {
+	const problem = "too many open files"
+	docsSay(t, "`"+problem+"`, until it works again.")
+	for name, tt := range map[string]struct {
+		limit string
+		blind bool
+	}{
+		"low":  {"--ulimit nofile=40", true},
+		"docs": {docsSay(t, "--ulimit nofile=65536"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNetwork(t)
+			id := n.agent(t, "files", strings.Fields(tt.limit)...)
+			n.heartbeat(t, "files")
+			ip := docker(t, "inspect", id, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+			for range 200 { // Fewer than one decoy allows at once.
+				conn, err := net.DialTimeout("tcp", ip+":5432", 5*time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = conn.Close() }()
+			}
+			if tt.blind {
+				waitFor(t, "the log to say "+problem, func() bool { return strings.Contains(docker(t, "logs", id), problem) })
+				return
+			}
+			waitFor(t, "a hit for every connection", func() bool { return len(n.hub.from("files", "hit")) >= 200 })
+			touch(t, ip+":22")
+			waitForHit(t, n.hub, "files", 22)
+			if log := docker(t, "logs", id); strings.Contains(log, problem) {
+				t.Errorf("it still had %s:\n%s", problem, log)
+			}
+		})
+	}
+}
+
 // An agent that shares a network with the machine sees everyone who connects to it, but not its own connection to the
 // hub. Docker changes the source of that one here, because the hub is at an address in a Docker network.
 func TestDocsSharedNetwork(t *testing.T) {
@@ -463,7 +503,7 @@ func TestDocsCompose(t *testing.T) {
 	if b := checkReport(t, h, "fake-db-01", true, sshAndPostgres); b.Address != address {
 		t.Errorf("address = %s", b.Address)
 	}
-	touch(t)
+	touch(t, published)
 	waitForHit(t, h, "fake-db-01", 22)
 }
 
