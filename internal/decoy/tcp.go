@@ -19,8 +19,8 @@ const (
 	partialAfter = 2 * time.Second
 	// maxDuration is how long a connection can stay open before it's closed.
 	maxDuration = 60 * time.Second
-	// maxConns is how many connections can be open at once. More are reported, then closed straight away.
-	maxConns = 256
+	// MaxConns is how many connections a decoy can have open at once. More are reported, then closed straight away.
+	MaxConns = 256
 )
 
 // TCP is an open TCP port that records what each connection sends. Decoy types build on it, so that they
@@ -29,6 +29,8 @@ type TCP struct {
 	kind     string
 	listener net.Listener
 	talk     func(*Conn)
+	// Limit is how many connections can be open at once. It's MaxConns, unless it's set to less before Serve.
+	Limit int
 }
 
 var _ Decoy = (*TCP)(nil)
@@ -43,7 +45,7 @@ func ListenTCP(kind string, port uint16, talk func(*Conn)) (*TCP, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &TCP{kind: kind, listener: listener, talk: talk}, nil
+	return &TCP{kind: kind, listener: listener, talk: talk, Limit: MaxConns}, nil
 }
 
 // Port returns the open port.
@@ -59,7 +61,7 @@ func (d *TCP) Serve(ctx context.Context, report func(protocol.Hit), trouble func
 	var open sync.WaitGroup
 	defer open.Wait()
 
-	slots := make(chan struct{}, maxConns)
+	slots := make(chan struct{}, d.Limit)
 	retry := Retry{Trouble: trouble}
 	for {
 		conn, err := d.listener.Accept()

@@ -256,7 +256,7 @@ func serveTalk(t *testing.T, talk func(*Conn), test func(t *testing.T, l *fakeLi
 		var mu sync.Mutex
 		done := make(chan error, 1)
 		go func() {
-			done <- (&TCP{kind: "test", listener: l, talk: talk}).Serve(ctx, func(h protocol.Hit) {
+			done <- (&TCP{kind: "test", listener: l, talk: talk, Limit: 3}).Serve(ctx, func(h protocol.Hit) {
 				r := record{after: time.Since(begin), id: h.ID}
 				switch detail := h.Detail.(type) {
 				case protocol.Capture:
@@ -374,7 +374,7 @@ func TestCaptureLimit(t *testing.T) {
 
 func TestConnectionLimit(t *testing.T) {
 	records := serve(t, func(t *testing.T, l *fakeListener, _ func()) {
-		conns := make([]net.Conn, maxConns)
+		conns := make([]net.Conn, 3)
 		for i := range conns {
 			conns[i] = l.connect()
 		}
@@ -387,8 +387,8 @@ func TestConnectionLimit(t *testing.T) {
 		time.Sleep(2 * reportTime)
 		send(t, l.connect(), []byte("room"))
 	}).records
-	if len(records) != maxConns+2 {
-		t.Errorf("%d hits, want one for each of %d connections", len(records), maxConns+2)
+	if len(records) != 5 {
+		t.Errorf("%d hits, want one for each of 5 connections", len(records))
 	}
 	if records[0].after != 0 || records[0].BytesIn != 0 || records[0].Partial {
 		t.Errorf("wrong hit for the connection over the limit: %+v", records[0])

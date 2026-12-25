@@ -66,7 +66,8 @@ from the file.
 
 `tcp`, `http` and `ssh` decoys report every connection, even one that sends nothing. They close a connection
 after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256
-connections open at once. Any more are reported, then closed straight away.
+connections open at once, or fewer if [the agent can open only a few files](#when-something-is-wrong). Any more are
+reported, then closed straight away.
 
 An `ssh` decoy looks like OpenSSH on Ubuntu. It gives the same version and offers the same algorithms, except for a
 few that the agent doesn't have, so someone who compares them closely can still tell the difference. It reports every
@@ -146,9 +147,13 @@ Kubernetes adds for services are ignored without a warning.
 If a decoy can't open its port, for example because another program uses it, the other decoys keep running.
 The log and every heartbeat say which decoy failed and why, and the agent tries again every 30 seconds.
 
-A decoy can also open its port, but then be unable to read what arrives there, for example because an attack used up all
-the files that the agent may open. The log and every heartbeat then say that it failed, with a reason such as
-`too many open files`, until it works again. If that happens, raise the limit, in Docker with `--ulimit nofile=65536`.
+A decoy can also open its port, but then be unable to read what arrives there, for example because the machine is out of
+memory. The log and every heartbeat then say that it failed, and why, until it works again.
+
+Every open connection counts towards the number of files that the agent can open. The agent keeps some of those free, so
+that hits still reach the hub during an attack. If the limit is low, each decoy keeps fewer connections open, and the log
+says how many. If the limit is far too low, the log and every heartbeat have a warning. Raise it then, in Docker with
+`--ulimit nofile=65536`.
 
 If packet mode fails for another reason than a missing `NET_RAW`, the decoys keep running too. The log and
 every heartbeat say why. The agent doesn't try again until you restart it.

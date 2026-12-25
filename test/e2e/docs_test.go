@@ -402,14 +402,13 @@ func TestDocsConfiguration(t *testing.T) {
 
 // An attack that uses up all the files the agent may open blinds its decoys, unless the limit is as high as the docs say.
 func TestDocsOpenFiles(t *testing.T) {
-	const problem = "too many open files"
-	docsSay(t, "`"+problem+"`, until it works again.")
-	for name, tt := range map[string]struct {
-		limit string
-		blind bool
-	}{
-		"low":  {"--ulimit nofile=40", true},
-		"docs": {docsSay(t, "--ulimit nofile=65536"), false},
+	docsSay(t, "hits still reach the hub during an attack")
+	docsSay(t, "If the limit is low, each decoy keeps fewer connections open, and the log")
+	docsSay(t, "If the limit is far too low, the log and every heartbeat have a warning.")
+	for name, tt := range map[string]struct{ limit, log, warning string }{
+		"far too low": {"--ulimit nofile=40", "too few", "The agent can open only 40 files, which is too few."},
+		"low":         {"--ulimit nofile=100", "connections=9", ""}, // 64 for the agent and 2 for each decoy. Three share the rest.
+		"docs":        {docsSay(t, "--ulimit nofile=65536"), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := newNetwork(t)
@@ -423,15 +422,16 @@ func TestDocsOpenFiles(t *testing.T) {
 				}
 				defer func() { _ = conn.Close() }()
 			}
-			if tt.blind {
-				waitFor(t, "the log to say "+problem, func() bool { return strings.Contains(docker(t, "logs", id), problem) })
-				return
-			}
+			// The connections stay open, so this fails if they leave the agent no way to reach the hub.
 			waitFor(t, "a hit for every connection", func() bool { return len(n.hub.from("files", "hit")) >= 200 })
 			touch(t, ip+":22")
 			waitForHit(t, n.hub, "files", 22)
-			if log := docker(t, "logs", id); strings.Contains(log, problem) {
-				t.Errorf("it still had %s:\n%s", problem, log)
+			if log := docker(t, "logs", id); !strings.Contains(log, tt.log) || strings.Contains(log, "too many open files") {
+				t.Errorf("want %q in the log:\n%s", tt.log, log)
+			}
+			if warnings := strings.Join(n.hub.from("files", "heartbeat")[0].Warnings, "\n"); !strings.Contains(warnings, tt.warning) ||
+				(warnings == "") != (tt.warning == "") {
+				t.Errorf("warnings = %q, want %q", warnings, tt.warning)
 			}
 		})
 	}

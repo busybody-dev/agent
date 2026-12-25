@@ -40,6 +40,7 @@ type supervisor struct {
 	typ    config.DecoyType
 	port   uint16
 	listen listenFunc
+	conns  int // The most connections to have open at once.
 	log    *slog.Logger
 
 	mu    sync.Mutex
@@ -51,8 +52,8 @@ type supervisor struct {
 	dropped, droppedBefore int
 }
 
-func newSupervisor(d config.Decoy, listen listenFunc, log *slog.Logger) *supervisor {
-	return &supervisor{typ: d.Type, port: d.Port, listen: listen, log: log.With("decoy", d.Type, "port", d.Port)}
+func newSupervisor(d config.Decoy, listen listenFunc, conns int, log *slog.Logger) *supervisor {
+	return &supervisor{typ: d.Type, port: d.Port, listen: listen, conns: conns, log: log.With("decoy", d.Type, "port", d.Port)}
 }
 
 // open tries once to open the decoy's port.
@@ -61,6 +62,9 @@ func (s *supervisor) open() {
 	if err != nil {
 		s.fail(err)
 		return
+	}
+	if tcp, ok := d.(*decoy.TCP); ok {
+		tcp.Limit = s.conns
 	}
 	s.mu.Lock()
 	s.decoy, s.reason = d, ""

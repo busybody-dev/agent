@@ -65,7 +65,7 @@ func supervise(t *testing.T, results []any, test func(t *testing.T, s *superviso
 			}
 			return next.(decoy.Decoy), nil
 		}
-		s := newSupervisor(config.Decoy{Type: config.UDP, Port: 161}, listen, slog.New(slog.NewTextHandler(&logged, nil)))
+		s := newSupervisor(config.Decoy{Type: config.UDP, Port: 161}, listen, decoy.MaxConns, slog.New(slog.NewTextHandler(&logged, nil)))
 		s.open()
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -195,7 +195,7 @@ func TestHeartbeat(t *testing.T) {
 					return nil, err
 				}
 				return result.(decoy.Decoy), nil
-			}, log)
+			}, decoy.MaxConns, log)
 			s.open()
 			a.decoys = append(a.decoys, s)
 		}

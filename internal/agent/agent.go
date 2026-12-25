@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/busybody-dev/agent/internal/config"
@@ -35,6 +36,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		healthAddress: health.Address(),
 		stopTime:      stopTime,
 		openPackets:   openPackets,
+		files:         fileLimit(syscall.Getrlimit),
 	})
 }
 
@@ -44,6 +46,7 @@ type parts struct {
 	healthAddress string
 	stopTime      time.Duration
 	openPackets   func([]config.Decoy) (decoy.Decoy, error)
+	files         uint64 // How many the agent can open.
 }
 
 func run(ctx context.Context, cfg config.Config, version string, log *slog.Logger, parts parts) error {
@@ -66,9 +69,14 @@ func run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		go parts.monitor.Answer(socket)
 	}
 
+	conns, warning := shareFiles(parts.files, cfg.Decoys, log)
+	if warning != "" {
+		a.warnings = append(a.warnings, warning)
+	}
+
 	// Try every port before the first heartbeat, so that it says which decoys work.
 	for _, d := range cfg.Decoys {
-		s := newSupervisor(d, listeners[d.Type], log)
+		s := newSupervisor(d, listeners[d.Type], conns, log)
 		s.open()
 		a.decoys = append(a.decoys, s)
 	}

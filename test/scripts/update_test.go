@@ -290,14 +290,47 @@ func TestPublishUpdateAfterMainChanged(t *testing.T) {
 }
 
 func TestPublishUpdateFails(t *testing.T) {
-	// The calls are starting the pipeline, waiting, asking for the result, and starting the release.
-	failAtEveryCall(t, 4, func() *place { return updated(t, "success https://example.com/1") }, func(p *place, call int) {
-		want := "second"
-		if call == 4 {
-			want = "Update what the agent is built with" // It passed, so main has it. Only the release didn't start.
+	// The calls are starting the pipeline, waiting, and asking for the result.
+	for call := 1; call <= 3; call++ {
+		p := updated(t, "success https://example.com/1")
+		p.env = append(p.env, fmt.Sprint("FAIL_AT=", call))
+		if out, ok := p.run("publish-update.sh"); ok || len(p.calls()) != call {
+			t.Errorf("call %d failed, but the script succeeded = %v and called %q. It printed:\n%s", call, ok, p.calls(), out)
 		}
-		if got := p.server("log", "-1", "--format=%s", "main"); got != want {
-			t.Errorf("call %d failed, and the last commit on main is %q, want %q", call, got, want)
+		if got := p.server("log", "-1", "--format=%s", "main"); got != "second" {
+			t.Errorf("call %d failed, and the last commit on main is %q, want second", call, got)
 		}
-	}, "publish-update.sh")
+	}
+}
+
+// Once main has the update, only this script releases it.
+func TestPublishUpdateTriesToReleaseAgain(t *testing.T) {
+	const start = "gh workflow run pipeline.yml --ref main"
+	for name, tt := range map[string]struct {
+		failures int
+		waits    []string // After each failure.
+		outcome
+	}{
+		"one failure": {1, []string{"sleep 10"}, outcome{ok: true}},
+		"six":         {6, []string{"sleep 10", "sleep 30", "sleep 60", "sleep 120", "sleep 300", "sleep 600"}, outcome{ok: true}},
+		"always":      {9, []string{"sleep 10", "sleep 30", "sleep 60", "sleep 120", "sleep 300", "sleep 600", "sleep 0"}, outcome{false, "its release didn't start"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := updated(t, "success https://example.com/1")
+			p.fake(map[string]string{"gh": fmt.Sprintf(`case "$*" in *"--ref main") [ "$(grep -c -e "--ref main" "$PLACE/calls")" -gt %d ];;
+"run list "*) echo "success https://example.com/1";; esac`, tt.failures)})
+			p.want(tt.outcome, "publish-update.sh")
+			var want []string
+			for _, wait := range tt.waits {
+				want = append(want, start, wait)
+			}
+			if tt.ok {
+				want = append(want, start)
+			}
+			equal(t, "calls after the update passed", p.calls()[3:], want)
+			if got := p.server("log", "-1", "--format=%s", "main"); got != "Update what the agent is built with" {
+				t.Errorf("the last commit on main is %q, want the update", got)
+			}
+		})
+	}
 }
