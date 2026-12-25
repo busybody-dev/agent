@@ -9,7 +9,8 @@ existingSecret: ""
 name: ""
 # Tags for hub rules to match on, such as [env=prod].
 tags: []
-# The IP address or domain name to show in the hub. The default is the address of the pod.
+# The IP address or domain name where attackers reach the decoys. The hub shows it as the agent's address. The default is
+# the address of the pod.
 address: ""
 # "auto" catches scans too, and adds the NET_RAW capability for that. Namespaces that enforce the "baseline" or
 # "restricted" Pod Security Standard refuse NET_RAW, so use "listener" there.

@@ -13,12 +13,12 @@ The agent needs a token and at least one decoy. Everything else has a default.
 | `decoys`  | `BUSYBODY_DECOYS`  | Required, at least one        | The decoys to open. See [Decoys](#decoys)        |
 | `name`    | `BUSYBODY_NAME`    | The machine's hostname        | What the hub calls this agent, such as `fake-db-02` |
 | `tags`    | `BUSYBODY_TAGS`    | None                          | Tags for hub rules to match on, such as `env=prod` |
-| `address` | `BUSYBODY_ADDRESS` | The IP address the agent sees | The IP address or domain name to show in the hub |
+| `address` | `BUSYBODY_ADDRESS` | The agent's own IP address    | The IP address or domain name where attackers reach the decoys. The hub shows it as the agent's address |
 | `mode`    | `BUSYBODY_MODE`    | `auto`                        | `auto` or `listener`. See [Mode](#mode)          |
 | `hub`     | `BUSYBODY_HUB`     | `https://ingest.busybody.dev` | Where to send hits. It must use HTTPS            |
 
 In Docker, set `name`, because a container's hostname is a random ID by default. With Docker's default
-network, set `address` too, because the agent sees only its internal address.
+network, set `address` too, because the agent's own address there is an internal one that attackers don't use.
 
 ## With a file
 
