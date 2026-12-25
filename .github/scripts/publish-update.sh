@@ -28,5 +28,14 @@ fi
 
 # This fails if main changed in the meantime. The next run then starts again from there.
 git push origin HEAD:refs/heads/main
-gh workflow run pipeline.yml --ref main
-git push origin --delete "$branch"
+
+# From here on, nothing else would release the update, so don't give up after one problem at GitHub.
+for wait in 10 30 60 120 300 600 0; do
+  if gh workflow run pipeline.yml --ref main; then
+    git push origin --delete "$branch"
+    exit
+  fi
+  sleep "$wait"
+done
+echo "The update is on main, but its release didn't start. See above. The next change to main releases it too."
+exit 1
