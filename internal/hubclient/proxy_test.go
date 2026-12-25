@@ -89,6 +89,7 @@ func throughProxy(t *testing.T, proxy *httptest.Server, hub *httptest.Server) (*
 		t.Fatal(err)
 	}
 	trustServer(c, hub)
+	c.promise = func(string, time.Duration) {}
 	t.Cleanup(c.http.CloseIdleConnections)
 	return c, &logged
 }

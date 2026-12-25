@@ -23,6 +23,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/busybody-dev/agent/internal/config"
+	"github.com/busybody-dev/agent/internal/decoy"
+	"github.com/busybody-dev/agent/internal/health"
+	"github.com/busybody-dev/agent/internal/protocol"
 )
 
 // These tests run the whole agent: real decoys, and the real sender with a real HTTPS server as the hub.
@@ -85,6 +88,12 @@ func freePort(t *testing.T) uint16 {
 	return 0
 }
 
+// runHere runs an agent that answers the healthcheck command in a place of its own, because the tests of other
+// packages run agents at the same time.
+func runHere(ctx context.Context, t *testing.T, cfg config.Config, logged io.Writer) error {
+	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)), health.NewMonitor(), "@"+t.Name(), stopTime)
+}
+
 func local(port uint16) string { return fmt.Sprint("127.0.0.1:", port) }
 
 func TestAgent(t *testing.T) {
@@ -127,7 +136,7 @@ func TestAgent(t *testing.T) {
 	var logged bytes.Buffer
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan error, 1)
-	go func() { stopped <- Run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(&logged, nil))) }()
+	go func() { stopped <- runHere(ctx, t, cfg, &logged) }()
 
 	next := func() event {
 		t.Helper()
@@ -144,6 +153,9 @@ func TestAgent(t *testing.T) {
 	}
 
 	beat := next()
+	if err := health.Check("@" + t.Name()); err != nil {
+		t.Errorf("a failed decoy isn't a reason to restart, but the health check says: %v", err)
+	}
 	decoys := []map[string]any{
 		{"type": "tcp", "port": float64(takenPort), "status": "failed", "error": "address in use"},
 		{"type": "ssh", "port": float64(sshPort), "status": "listening"},
@@ -250,12 +262,15 @@ func TestAgentWithoutAHub(t *testing.T) {
 	logged := &safeBuffer{}
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan error, 1)
-	go func() { stopped <- Run(ctx, cfg, "", slog.New(slog.NewTextHandler(logged, nil))) }()
+	go func() { stopped <- runHere(ctx, t, cfg, logged) }()
 	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logged.String(), "can't be reached"); {
 		if time.Now().After(deadline) {
 			t.Fatalf("the log says %s", logged)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if err := health.Check("@" + t.Name()); err != nil {
+		t.Errorf("an unreachable hub isn't a reason to restart, but the health check says: %v", err)
 	}
 	conn, err := net.Dial("tcp", local(port))
 	if err != nil {
@@ -276,6 +291,100 @@ func TestAgentWithoutAHub(t *testing.T) {
 func TestAgentThatCannotStart(t *testing.T) {
 	if err := Run(t.Context(), config.Config{Hub: "https://\x00"}, "", slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("no error")
+	}
+}
+
+// deafDecoy never stops, not even when it's told to.
+type deafDecoy struct{ started chan struct{} }
+
+func (d deafDecoy) Serve(context.Context, func(protocol.Hit)) error {
+	close(d.started)
+	select {}
+}
+
+func (deafDecoy) Dropped() (int, error) { return 0, nil }
+
+// An agent that's stuck must end by itself, even if the stuck part can't be stopped. Otherwise nothing restarts it.
+func TestStuckAgent(t *testing.T) {
+	const deaf = "deaf"
+	defer delete(listeners, deaf)
+	for name, tt := range map[string]struct {
+		typ   config.DecoyType
+		stuck string
+		want  string
+	}{
+		"a part is stuck":                  {config.TCP, "a test part", "Stuck part: a test part"},
+		"a part is stuck and can't stop":   {deaf, "a test part", "Stuck part: a test part"},
+		"nothing is stuck until the end":   {deaf, "", "Stuck part: stopping"},
+		"nothing is stuck, stops normally": {config.TCP, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started := make(chan struct{})
+			listeners[deaf] = func(uint16) (decoy.Decoy, error) { return deafDecoy{started}, nil }
+			cfg := config.Config{Token: config.NewSecret(token), Hub: "https://127.0.0.1:1",
+				Decoys: []config.Decoy{{Type: tt.typ, Port: freePort(t)}}}
+			monitor := health.NewMonitorEvery(time.Millisecond)
+			if tt.stuck != "" {
+				monitor.Promise(tt.stuck, 0)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.stuck == "" {
+				go func() {
+					if tt.typ == deaf {
+						<-started
+					}
+					cancel()
+				}()
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), monitor, "@"+t.Name(), 200*time.Millisecond)
+			}()
+			select {
+			case err := <-done:
+				if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("err = %v, want %q", err, tt.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the agent didn't end")
+			}
+		})
+	}
+}
+
+// Without the healthcheck command the agent still works, but it has to say so.
+func TestHealthcheckAddressInUse(t *testing.T) {
+	socket, err := health.Listen("@" + t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = socket.Close() }()
+	bodies := make(chan string, 10)
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- string(body)
+	}))
+	defer hub.Close()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	logged := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- runHere(ctx, t, config.Config{Token: config.NewSecret(token), Hub: hub.URL}, logged) }()
+	select {
+	case body := <-bodies:
+		if !strings.Contains(body, `"warnings":["The healthcheck command doesn't work for this agent: address in use"]`) {
+			t.Errorf("the heartbeat has no warning: %s", body)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no heartbeat")
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(logged.String(), "The healthcheck command doesn't work") {
+		t.Errorf("the log says %s", logged)
 	}
 }
 

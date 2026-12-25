@@ -35,6 +35,14 @@ const (
 	maxRetryAfter = 5 * time.Minute
 	// flushTime is how long the agent keeps trying to send the last hits when it stops.
 	flushTime = 5 * time.Second
+	// idleTime is how long the client waits for a hit before it says that it still works.
+	idleTime = time.Minute
+)
+
+// The parts of the client that can get stuck.
+const (
+	hitsPart       = "sending hits"
+	heartbeatsPart = "sending heartbeats"
 )
 
 // Client sends hits and heartbeats to the hub.
@@ -56,6 +64,8 @@ type Client struct {
 	heartbeats state
 	// failures counts the temporary problems since hits last got through.
 	failures int
+	// promise says that a part works, and will say so again within a certain time.
+	promise func(part string, within time.Duration)
 }
 
 // New returns a client for the hub in cfg. It connects through a proxy if the standard variables HTTPS_PROXY
@@ -129,9 +139,14 @@ func (c *Client) warnIfFull(full bool) {
 }
 
 // Run sends hits as they're reported, and a heartbeat now and every minute. heartbeat supplies what the client
-// doesn't know. When ctx is done, Run tries for a few seconds to send the hits that are left, and returns. Stop
-// the decoys first, so that their last hits are included.
-func (c *Client) Run(ctx context.Context, heartbeat func() protocol.Heartbeat) {
+// doesn't know. Each part of the client that works calls promise, and calls it again within the given time. A
+// part that doesn't is stuck.
+//
+// When ctx is done, Run tries for a few seconds to send the hits that are left, and returns. Stop the decoys
+// first, so that their last hits are included.
+func (c *Client) Run(ctx context.Context, heartbeat func() protocol.Heartbeat,
+	promise func(part string, within time.Duration)) {
+	c.promise = promise
 	var running sync.WaitGroup
 	defer running.Wait()
 	running.Go(func() { c.sendHeartbeats(ctx, heartbeat) })
@@ -150,15 +165,18 @@ func (c *Client) sendHits(ctx, requests context.Context) {
 	for {
 		batch := c.queue.take()
 		if len(batch) == 0 {
+			c.promise(hitsPart, idleTime)
 			select {
 			case <-ctx.Done():
 				return
 			case <-c.queue.wake:
-				continue
+			case <-time.After(idleTime):
 			}
+			continue
 		}
 		rest, wait := c.deliver(requests, batch)
 		c.warnIfFull(c.queue.putBack(rest))
+		c.promise(hitsPart, wait)
 		select {
 		case <-ctx.Done():
 			return
@@ -185,6 +203,7 @@ func (c *Client) flush(ctx context.Context) {
 
 // deliver sends hits. It returns the ones that still have to be sent, and how long to wait before that.
 func (c *Client) deliver(ctx context.Context, batch []item) (rest []item, wait time.Duration) {
+	c.promise(hitsPart, requestTimeout)
 	answer := c.post(ctx, body(batch))
 	switch answer.kind {
 	case accepted:
@@ -241,6 +260,7 @@ func (c *Client) sendHeartbeats(ctx context.Context, heartbeat func() protocol.H
 	ticker := time.NewTicker(heartbeatEvery)
 	defer ticker.Stop()
 	for {
+		c.promise(heartbeatsPart, heartbeatEvery)
 		c.sendHeartbeat(ctx, heartbeat())
 		select {
 		case <-ctx.Done():

@@ -69,7 +69,7 @@ func TestRequest(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) })
+		c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) }, func(string, time.Duration) {})
 	}()
 	seen := map[string]bool{}
 	for range 2 {

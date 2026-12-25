@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/busybody-dev/agent/internal/config"
+	"github.com/busybody-dev/agent/internal/decoy"
+	"github.com/busybody-dev/agent/internal/health"
 	"github.com/busybody-dev/agent/internal/hubclient"
 	"github.com/busybody-dev/agent/internal/protocol"
 )
@@ -16,19 +19,38 @@ type agent struct {
 	cfg     config.Config
 	started time.Time
 	decoys  []*supervisor
+	// warnings are problems that last as long as the agent runs.
+	warnings []string
 }
 
-// Run runs the agent until ctx is done. It returns an error only if the agent can't start. A decoy that can't
-// open its port, or a hub that can't be reached, doesn't stop the agent.
+// stopTime is how long the agent gets to stop. Docker waits 10 seconds before it kills a container.
+const stopTime = 8 * time.Second
+
+// Run runs the agent until ctx is done. It returns an error if the agent can't start, or if it got stuck and has
+// to be restarted. A decoy that can't open its port, or a hub that can't be reached, doesn't stop the agent.
 func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
+	return run(ctx, cfg, version, log, health.NewMonitor(), health.Address(), stopTime)
+}
+
+func run(ctx context.Context, cfg config.Config, version string, log *slog.Logger, monitor *health.Monitor,
+	healthAddress string, stopTime time.Duration) error {
 	client, err := hubclient.New(cfg, version, log)
 	if err != nil {
 		return err
 	}
 	log.Info("The agent is starting.", "version", version, "name", cfg.Name, "hub", cfg.Hub)
 
-	// Try every port before the first heartbeat, so that it says which decoys work.
 	a := &agent{cfg: cfg, started: time.Now()}
+	if socket, err := health.Listen(healthAddress); err != nil {
+		a.warnings = append(a.warnings, "The healthcheck command doesn't work for this agent: "+decoy.Reason(err))
+		log.Error("The healthcheck command doesn't work for this agent. Everything else does. Check that no other "+
+			"agent runs in the same place.", "reason", decoy.Reason(err))
+	} else {
+		defer func() { _ = socket.Close() }()
+		go monitor.Answer(socket)
+	}
+
+	// Try every port before the first heartbeat, so that it says which decoys work.
 	for _, d := range cfg.Decoys {
 		s := newSupervisor(d, listeners[d.Type], log)
 		s.open()
@@ -36,20 +58,37 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 
 	// Sending goes on until the decoys have stopped, so that their last hits still go out.
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
 	sendCtx, stopSending := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopSending()
 	var sending, serving sync.WaitGroup
-	sending.Go(func() { client.Run(sendCtx, a.heartbeat) })
+	sending.Go(func() { client.Run(sendCtx, a.heartbeat, monitor.Promise) })
 	for _, s := range a.decoys {
-		serving.Go(func() { s.run(ctx, client.Report) })
+		serving.Go(func() { s.run(serveCtx, client.Report) })
 	}
 
-	<-ctx.Done()
+	stuck := monitor.Watch(ctx)
 	log.Info("The agent is stopping.")
-	serving.Wait()
-	stopSending()
-	sending.Wait()
-	log.Info("The agent stopped.")
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		stopServing()
+		serving.Wait()
+		stopSending()
+		sending.Wait()
+	}()
+	select {
+	case <-stopped:
+		log.Info("The agent stopped.")
+	case <-time.After(stopTime):
+		if stuck == "" {
+			stuck = "stopping"
+		}
+	}
+	if stuck != "" {
+		return fmt.Errorf("the agent got stuck and has to be restarted. Please report this bug. Stuck part: %s", stuck)
+	}
 	return nil
 }
 
@@ -59,6 +98,7 @@ func (a *agent) heartbeat() protocol.Heartbeat {
 	h.UptimeS = int64(time.Since(a.started).Seconds())
 	h.Mode = string(a.cfg.Mode)
 	h.Tags = append(h.Tags, a.cfg.Tags...)
+	h.Warnings = append(h.Warnings, a.warnings...)
 	for _, s := range a.decoys {
 		status, dropped, warning := s.status()
 		h.Decoys = append(h.Decoys, status)

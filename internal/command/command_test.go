@@ -19,14 +19,15 @@ func TestDoesNotStart(t *testing.T) {
 		args, environ []string
 		want          []string
 	}{
-		"an argument":    {[]string{"--port=1"}, good, []string{"takes no arguments", "/etc/busybody/busybody.yaml"}},
+		"an argument":    {[]string{"--port=1"}, good, []string{"only argument", "/etc/busybody/busybody.yaml"}},
+		"two arguments":  {[]string{"healthcheck", "x"}, good, []string{"only argument"}},
 		"wrong settings": {nil, []string{"BUSYBODY_TOKEN=" + token, "BUSYBODY_TYPO=1", "BUSYBODY_MODE=x"}, []string{"BUSYBODY_TYPO", "BUSYBODY_MODE", "decoys"}},
 	} {
 		var out bytes.Buffer
 		if code := Run(tt.args, tt.environ, "", &out); code != 1 {
 			t.Errorf("%s: exit code %d, want 1", name, code)
 		}
-		for _, want := range append(tt.want, "The agent didn't start: ") {
+		for _, want := range append(tt.want, "Error: ") {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%s: %q isn't in the output: %s", name, want, out.String())
 			}
@@ -38,6 +39,7 @@ func TestDoesNotStart(t *testing.T) {
 }
 
 // Docker and Kubernetes stop a container with SIGTERM, and a person with Ctrl-C.
+// It also passes the health check, although its hub can't be reached.
 func TestStopsWhenAsked(t *testing.T) {
 	for _, signal := range []os.Signal{syscall.SIGTERM, os.Interrupt} {
 		started, out := io.Pipe()
@@ -58,6 +60,10 @@ func TestStopsWhenAsked(t *testing.T) {
 			}
 			if !asked && strings.Contains(said, "is listening") {
 				asked = true
+				var out bytes.Buffer
+				if code := Run([]string{"healthcheck"}, nil, "", &out); code != 0 || out.Len() != 0 {
+					t.Errorf("healthcheck: exit code %d and output %q, want 0 and nothing", code, out.String())
+				}
 				self, err := os.FindProcess(os.Getpid())
 				if err != nil {
 					t.Fatal(err)
@@ -80,5 +86,12 @@ func TestStopsWhenAsked(t *testing.T) {
 				t.Errorf("%v: the output doesn't say %q: %s", signal, want, fmt.Sprint(said))
 			}
 		}
+	}
+}
+
+func TestHealthcheckWithoutAnAgent(t *testing.T) {
+	var out bytes.Buffer
+	if code := Run([]string{"healthcheck"}, nil, "", &out); code != 1 || out.String() != "Error: no agent is running here\n" {
+		t.Errorf("exit code %d and output %q", code, out.String())
 	}
 }

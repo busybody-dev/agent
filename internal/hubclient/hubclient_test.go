@@ -103,6 +103,42 @@ func (f *fakeHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	}, nil
 }
 
+// promises checks that every part of the client keeps its promises. Otherwise the agent would think it's stuck.
+type promises struct {
+	t   *testing.T
+	mu  sync.Mutex
+	due map[string]time.Time
+}
+
+func (p *promises) make(part string, within time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.due == nil {
+		p.due = map[string]time.Time{}
+	}
+	p.check(part)
+	p.due[part] = time.Now().Add(within)
+}
+
+// check fails the test if the part is late. The caller holds the lock.
+func (p *promises) check(part string) {
+	if due, ok := p.due[part]; ok && time.Now().After(due) {
+		p.t.Errorf("%s is %v late", part, time.Since(due))
+	}
+}
+
+// checkAll fails the test if a part is late now, or never promised anything.
+func (p *promises) checkAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.due) != 2 {
+		p.t.Errorf("promises for %v, want one for hits and one for heartbeats", p.due)
+	}
+	for part := range p.due {
+		p.check(part)
+	}
+}
+
 // hang makes the hub never answer.
 const hang = -1
 
@@ -138,9 +174,10 @@ func run(t *testing.T, answer func(r request) (int, string), test func(t *testin
 		c.http.Transport = hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		p := &promises{t: t}
 		go func() {
 			defer close(done)
-			c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) })
+			c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) }, p.make)
 		}()
 		stop := func() {
 			cancel()
@@ -148,6 +185,9 @@ func run(t *testing.T, answer func(r request) (int, string), test func(t *testin
 		}
 		defer stop()
 		test(t, c, hub, stop)
+		if ctx.Err() == nil {
+			p.checkAll()
+		}
 	})
 	if strings.Contains(logged.String(), token) || strings.Contains(logged.String(), captured) {
 		t.Errorf("the log has a secret in it: %s", logged.String())
@@ -550,9 +590,10 @@ func TestHangingHeartbeat(t *testing.T) {
 		c.http.Transport = hub
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		p := &promises{t: t}
 		go func() {
 			defer close(done)
-			c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) })
+			c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) }, p.make)
 		}()
 		pass(5 * time.Second) // The first heartbeat is still waiting for an answer.
 		c.Report(hit("a", 0))
@@ -564,6 +605,7 @@ func TestHangingHeartbeat(t *testing.T) {
 		if n := len(hub.heartbeats()); n != 2 {
 			t.Errorf("%d heartbeats, want 2", n)
 		}
+		p.checkAll()
 		cancel()
 		<-done
 	})
@@ -656,7 +698,7 @@ func TestHeartbeat(t *testing.T) {
 			h.DroppedHits = 4 // Lost by a decoy.
 			h.Tags = append(h.Tags, "env=prod")
 			return h
-		})
+		}, (&promises{t: t}).make)
 
 		var at []time.Duration
 		seen := map[string]bool{}

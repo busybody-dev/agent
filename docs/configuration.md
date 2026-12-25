@@ -97,6 +97,25 @@ The connection to the hub stays encrypted all the way, so the proxy can't read t
 exception is a proxy that decrypts traffic to inspect it. The agent refuses to connect through one, unless you
 trust it by setting `SSL_CERT_FILE` to a file with your organisation's certificate.
 
+## Health check
+
+`busybody-agent healthcheck` asks the agent running in the same container whether it works. It exits with 0 if
+so, and with 1 if the agent is stuck or doesn't answer. It opens no port, writes no files and never touches a
+decoy. In Kubernetes, use it as a liveness probe:
+
+```yaml
+livenessProbe:
+  exec:
+    command: [busybody-agent, healthcheck]
+  periodSeconds: 30
+  timeoutSeconds: 10
+```
+
+Only a stuck agent fails the check. An unreachable hub, a rejected token or a failed decoy doesn't, because a
+restart fixes none of them and loses the hits that are waiting. The log and the heartbeats report those.
+
+An agent that notices it's stuck also exits by itself, with exit code 1. Let Docker or Kubernetes restart it.
+
 ## When something is wrong
 
 The agent checks its settings when it starts. If anything is wrong, such as a misspelled setting or two
