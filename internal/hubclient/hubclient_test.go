@@ -539,6 +539,33 @@ func TestHangingHub(t *testing.T) {
 	})
 }
 
+// A heartbeat that gets no answer must not hold up the hits, or the next heartbeat.
+func TestHangingHeartbeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &fakeHub{begin: time.Now(), answer: always(200), beat: func() int { return hang }}
+		c := newClient(t, io.Discard)
+		c.http.Transport = hub
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			c.Run(ctx, func() protocol.Heartbeat { return protocol.NewHeartbeat(time.Now()) })
+		}()
+		pass(5 * time.Second) // The first heartbeat is still waiting for an answer.
+		c.Report(hit("a", 0))
+		synctest.Wait()
+		if got := hub.sentHits(); len(got) != 1 || got[0].after != 5*time.Second {
+			t.Errorf("got %+v, want the hit at once", got)
+		}
+		pass(time.Minute)
+		if n := len(hub.heartbeats()); n != 2 {
+			t.Errorf("%d heartbeats, want 2", n)
+		}
+		cancel()
+		<-done
+	})
+}
+
 func TestStopping(t *testing.T) {
 	for name, tt := range map[string]struct {
 		answer int
