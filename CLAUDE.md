@@ -87,7 +87,9 @@ doesn't touch the others.
 - **Think through the edge cases before adding code, and test every one.** Coverage only proves a line
   ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
   Every bug fix starts with a test that fails without it.
-- Test decoys over real loopback sockets, and fuzz anything that parses network input.
+- Test decoys over real loopback sockets.
+- **Fuzz everything that interprets outside input,** such as settings, HTTP requests, SSH and raw packets. Code
+  that only records raw bytes doesn't need it.
 - **Test both with and without `NET_RAW`.** With it, packet mode must catch scans. Without it, the agent
   must fall back to listener only, report that mode and still catch connections. The pipeline always
   runs both; a test may skip only on a developer's machine that can't provide `NET_RAW`.
@@ -113,8 +115,9 @@ add it to the pipeline in the same change.
 
 One pipeline runs on every push and every pull request. Each stage starts only if the one before it passed:
 
-1. **Test:** lint, known vulnerabilities, unit tests and any other code tests. Coverage below 100% fails
-   the stage.
+1. **Test:** lint, known vulnerabilities, unit tests, fuzz tests and any other code tests. Coverage below 100%
+   fails the stage. Every fuzz test runs on random input for a short while, and new ones are picked up by
+   themselves. When one fails, fix the cause and commit the input it found as a test.
 2. **Build:** build the image.
 3. **Test the image end to end:** run the built image read-only against a fake hub, once with `NET_RAW`
    and once without. Touch every decoy type from another container, scan it, and check that each hit and

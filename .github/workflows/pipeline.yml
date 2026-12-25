@@ -42,3 +42,5 @@ jobs:
         run: go test -race -coverprofile=cover.out ./...
       - name: Check coverage is 100%
         run: .github/scripts/check-coverage.sh cover.out
+      - name: Fuzz tests
+        run: .github/scripts/fuzz.sh 30s
