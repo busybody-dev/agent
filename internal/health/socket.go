@@ -69,11 +69,11 @@ func check(address string, wait time.Duration) error {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(wait))
-	if _, err := conn.Write([]byte("?")); err != nil {
-		return errors.New("the agent doesn't answer")
-	}
 	buf := make([]byte, maxMessage)
-	n, err := conn.Read(buf)
+	n, err := conn.Write([]byte("?"))
+	if err == nil {
+		n, err = conn.Read(buf)
+	}
 	if err != nil {
 		return errors.New("the agent doesn't answer")
 	}

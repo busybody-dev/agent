@@ -138,15 +138,20 @@ func TestCheckWithoutAnAnswer(t *testing.T) {
 		t.Errorf("it took %v", took)
 	}
 
-	// The socket holds only a few questions. After that, even asking takes too long.
-	conn, err := net.Dial("unixgram", place(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(50 * time.Millisecond))
-	for err == nil {
+	// The socket holds a limited number of questions. After that, even asking takes too long. One program can
+	// only ask so many, so several do.
+	for full := false; !full; {
+		conn, err := net.Dial("unixgram", place(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(50 * time.Millisecond))
 		_, err = conn.Write([]byte("?"))
+		full = err != nil
+		for err == nil {
+			_, err = conn.Write([]byte("?"))
+		}
 	}
 	if err := check(place(t), 50*time.Millisecond); err == nil || err.Error() != "the agent doesn't answer" {
 		t.Errorf("Check() = %v", err)
