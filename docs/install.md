@@ -213,8 +213,6 @@ in the hub within a few seconds:
 - **Log in** with `ssh -o PubkeyAuthentication=no test@<its address>` and a made-up password. Without that option,
   `ssh` offers your own public keys first, and the decoy reports those too.
 - **Scan a port** with `sudo nmap -Pn -sS -p 22 <its address>`. This needs packet mode.
-- **Use your phone** if you have no other computer. On the same network, open `http://<its address>:5432` in its
-  browser, with the port of a `tcp` or `http` decoy. With a `tcp` decoy the page never loads, but the hit appears.
 
 A test from the machine itself can mislead you. With Docker's default network, a login through `localhost` shows
 Docker's internal address as the source. A scan of `localhost` never reaches the agent, and one of the machine's own
