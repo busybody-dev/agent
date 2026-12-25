@@ -4,9 +4,44 @@ The open-source honeypot agent for [Busybody](https://github.com/busybody-dev). 
 network and reports anything that touches them. Nothing legitimate talks to a decoy, so when something
 does, you want to know.
 
-> [!NOTE]
-> The agent is still being built, and there's no release to run yet. The rest of this page describes how
-> it will work.
+## Run it
+
+Copy the agent's token from the hub, and choose the decoys:
+
+```bash
+docker run --detach --name fake-db-01 --restart unless-stopped \
+  --read-only --cap-drop ALL --cap-add NET_RAW \
+  --publish 22:22 --publish 5432:5432 \
+  --env BUSYBODY_TOKEN=<your token> \
+  --env BUSYBODY_NAME=fake-db-01 \
+  --env BUSYBODY_ADDRESS=<the address of this machine> \
+  --env BUSYBODY_DECOYS=ssh:22,tcp:5432 \
+  ghcr.io/busybody-dev/agent:latest
+```
+
+Through published ports like these, the agent sees only what touches those ports. To catch scans of every
+port, give the container an address of its own in your network, for example with Docker's macvlan driver.
+
+Every change to `main` that passes the tests becomes a new version, named after its build date and time in UTC, such
+as `2026.1225.93045`. `latest` is always the newest. What changed is in the
+[release notes](https://github.com/busybody-dev/agent/releases). Images are for x86-64 (`linux/amd64`).
+
+## How the image is built
+
+It holds only the agent and a list of public certificate authorities, to check the hub's certificate. There
+is no shell and no package manager. The agent isn't root in it, and works with a read-only filesystem and without
+any capability. `NET_RAW` is optional, for the scans below.
+
+Images are signed by the pipeline that tested them. Check one with [cosign](https://docs.sigstore.dev):
+
+```bash
+cosign verify ghcr.io/busybody-dev/agent:latest \
+  --certificate-identity https://github.com/busybody-dev/agent/.github/workflows/pipeline.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOM, the list of
+everything inside.
 
 ## How it works
 

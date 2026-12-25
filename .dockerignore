@@ -1,0 +1,8 @@
+# Only what the Dockerfile needs. Anything else, such as a local config with a token, stays out of the build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+**/*_test.go
+**/testdata

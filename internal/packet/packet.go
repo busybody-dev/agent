@@ -84,7 +84,10 @@ type conn interface {
 }
 
 // Open starts to detect these kinds of packets. It fails with a permission error without NET_RAW.
-func Open(kinds ...Kind) (*Mode, error) { return open(false, listen, kinds) }
+func Open(kinds ...Kind) (mode *Mode, err error) {
+	withNetRaw(func() { mode, err = open(false, listen, kinds) })
+	return mode, err
+}
 
 // open is Open. If loopback is true, it also detects packets from the machine to itself. The agent must not,
 // because it would report its own connection to a hub or proxy on the same machine, and connect again for that.

@@ -109,7 +109,7 @@ trust it by setting `SSL_CERT_FILE` to a file with your organisation's certifica
 
 `busybody-agent healthcheck` asks the agent running in the same container whether it works. It exits with 0 if
 so, and with 1 if the agent is stuck or doesn't answer. It opens no port, writes no files and never touches a
-decoy. In Kubernetes, use it as a liveness probe:
+decoy. The image already has it as its Docker health check. In Kubernetes, use it as a liveness probe:
 
 ```yaml
 livenessProbe:

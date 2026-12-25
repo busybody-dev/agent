@@ -1,0 +1,8 @@
+// Package e2e tests the built image from the outside, with Docker: it runs the agent as a user would, attacks
+// it from another container, and checks what arrives at a fake hub.
+//
+// It needs the e2e build tag, and the image to test:
+//
+//	docker build --build-arg VERSION=2026.1225.1 -t agent .
+//	CGO_ENABLED=0 IMAGE=agent VERSION=2026.1225.1 go test -tags e2e ./test/e2e
+package e2e
