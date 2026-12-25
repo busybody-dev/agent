@@ -214,7 +214,8 @@ Then touch a decoy from another machine. The hits appear in the hub within a few
 - **Scan a port** with `sudo nmap -Pn -sS -p 22 <its address>`. This needs packet mode.
 
 With Docker's default network, a test on the machine itself looks different. A login through `localhost` shows Docker's
-internal address as the source, and a scan of `localhost` never reaches the agent.
+internal address as the source. A scan of `localhost` never reaches the agent, and one of the machine's own address may
+not either, because the machine is scanning itself. Scans from other machines do.
 
 ## Update
 
