@@ -2,6 +2,7 @@ package packet_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io/fs"
 	"net"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/busybody-dev/agent/internal/packet"
 	"github.com/busybody-dev/agent/internal/packet/icmp"
+	"github.com/busybody-dev/agent/internal/packet/stealth"
 	"github.com/busybody-dev/agent/internal/packet/syn"
 	"github.com/busybody-dev/agent/internal/protocol"
 )
@@ -27,7 +29,8 @@ import (
 // already keeps packets, but nothing reads them yet. stop ends packet mode and returns the hits.
 func start(t *testing.T, open func(...packet.Kind) (*packet.Mode, error), before ...func()) (m *packet.Mode, stop func() []protocol.Hit, ok bool) {
 	t.Helper()
-	m, err := open(syn.Kind(map[uint16]string{22: "ssh"}), icmp.Kind())
+	decoys := map[uint16]string{22: "ssh"}
+	m, err := open(syn.Kind(decoys), stealth.Kind(decoys), icmp.Kind())
 	switch want := os.Getenv("NET_RAW"); {
 	case err == nil && want == "no":
 		t.Fatal("packet mode works, but this run is meant to be without NET_RAW")
@@ -157,6 +160,50 @@ func TestSYN(t *testing.T) {
 		if h.Via != protocol.Packet || h.Source != (protocol.Source{IP: netip.MustParseAddr(ip), Port: from, Claimed: true}) ||
 			h.Dest.Proto != "tcp" || h.Decoy != nil || detail.TTL != 64 || detail.Window == 0 {
 			t.Errorf("%s: wrong hit: %+v", ip, h)
+		}
+	}
+}
+
+// Each scan is reported once, with its flags. The rest of a connection, and what a closed port answers, never are.
+func TestStealth(t *testing.T) {
+	const from, port = 40000, 22
+	for _, ip := range loopbacks(t) {
+		_, stop, ok := start(t, packet.OpenLoopback)
+		if !ok {
+			return
+		}
+		network := "ip4:6"
+		if strings.Contains(ip, ":") {
+			network = "ip6:6"
+		}
+		conn, err := net.ListenPacket(network, ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, flags := range []byte{packet.FIN, 0, packet.FIN | packet.PSH | packet.URG, // The scans.
+			packet.ACK, packet.FIN | packet.ACK, packet.PSH | packet.ACK, packet.RST, packet.RST | packet.ACK, packet.SYN | packet.ACK} {
+			header := make([]byte, 20)
+			binary.BigEndian.PutUint16(header, from)
+			header[3], header[12], header[packet.FlagsAt], header[14] = port, 5<<4, flags, 4
+			if _, err := conn.WriteTo(header, &net.IPAddr{IP: net.ParseIP(ip)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = conn.Close()
+		var got []string
+		for _, h := range to(stop(), ip, port) {
+			if h.Source.Port != from {
+				continue // Another test's.
+			}
+			detail, ok := h.Detail.(protocol.Stealth)
+			if !ok || h.Via != protocol.Packet || h.Source != (protocol.Source{IP: netip.MustParseAddr(ip), Port: from, Claimed: true}) ||
+				h.Dest.Proto != "tcp" || h.Decoy == nil || h.Decoy.Type != "ssh" || detail.TTL != 64 || detail.Window != 1024 {
+				t.Errorf("%s: wrong hit: %+v", ip, h)
+			}
+			got = append(got, strings.Join(detail.Flags, "+"))
+		}
+		if want := []string{"fin", "", "fin+psh+urg"}; !slices.Equal(got, want) {
+			t.Errorf("%s: hits with flags %q, want %q", ip, got, want)
 		}
 	}
 }

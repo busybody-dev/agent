@@ -11,13 +11,15 @@ import (
 	"github.com/busybody-dev/agent/internal/decoy"
 	"github.com/busybody-dev/agent/internal/packet"
 	"github.com/busybody-dev/agent/internal/packet/icmp"
+	"github.com/busybody-dev/agent/internal/packet/stealth"
 	"github.com/busybody-dev/agent/internal/packet/syn"
 	"github.com/busybody-dev/agent/internal/protocol"
 )
 
 // openPackets starts to detect every kind of packet.
 func openPackets(decoys []config.Decoy) (decoy.Decoy, error) {
-	return packet.Open(syn.Kind(tcpPorts(decoys)), icmp.Kind())
+	ports := tcpPorts(decoys)
+	return packet.Open(syn.Kind(ports), stealth.Kind(ports), icmp.Kind())
 }
 
 // tcpPorts returns the type of the decoy on each TCP port that has one. A scan of the TCP port with the same number as
@@ -52,7 +54,7 @@ func (p *packetMode) open(decoys []config.Decoy, open func([]config.Decoy) (deco
 		p.log.Info("Packet mode is on.")
 	case errors.Is(err, fs.ErrPermission):
 		p.log.Info("Packet mode is off, because the agent doesn't have the NET_RAW capability. The decoys still " +
-			"work, but SYN scans and ICMP echo requests aren't seen.")
+			"work, but SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen.")
 	default:
 		p.fail(err)
 	}
@@ -61,9 +63,9 @@ func (p *packetMode) open(decoys []config.Decoy, open func([]config.Decoy) (deco
 func (p *packetMode) fail(err error) {
 	reason := decoy.Reason(err)
 	p.mu.Lock()
-	p.mode, p.problem = nil, "Packet mode doesn't work, so SYN scans and ICMP echo requests aren't seen: "+reason
+	p.mode, p.problem = nil, "Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "+reason
 	p.mu.Unlock()
-	p.log.Error("Packet mode doesn't work. The decoys still do, but SYN scans and ICMP echo requests aren't seen. "+
+	p.log.Error("Packet mode doesn't work. The decoys still do, but SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen. "+
 		"Restart the agent to try again.", "reason", reason)
 }
 
@@ -72,7 +74,7 @@ func (p *packetMode) trouble(err error) {
 	problem, reason := "", ""
 	if err != nil {
 		reason = decoy.Reason(err)
-		problem = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: " + reason
+		problem = "Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: " + reason
 	}
 	p.mu.Lock()
 	known := p.problem == problem
@@ -83,7 +85,7 @@ func (p *packetMode) trouble(err error) {
 	case err == nil:
 		p.log.Info("Packet mode can read every packet again.")
 	default:
-		p.log.Error("Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen. It keeps "+
+		p.log.Error("Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen. It keeps "+
 			"trying. Check that the machine has enough memory.", "reason", reason)
 	}
 }
