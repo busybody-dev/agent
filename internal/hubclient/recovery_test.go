@@ -110,6 +110,27 @@ func TestBrokenHit(t *testing.T) {
 	}
 }
 
+// Once a hit that was set aside gets through, the next one doesn't inherit its long waits.
+func TestWaitsForAHitSetAsideStartAgain(t *testing.T) {
+	run(t, always(500), func(t *testing.T, c *Client, hub *fakeHub, _ func()) {
+		c.Report(hit("a", 0))
+		pass(10 * time.Minute) // By now the agent waits a minute between two tries.
+		hub.set(always(200))
+		pass(2 * time.Minute)
+		if waiting, _ := c.queue.counts(); waiting != 0 {
+			t.Fatalf("%d hits left, want none", waiting)
+		}
+
+		hub.set(always(500))
+		before := len(hub.sentHits())
+		c.Report(hit("b", 0))
+		pass(30 * time.Second) // Tries after about 0, 1, 3, 7 and 15 seconds.
+		if n := len(hub.sentHits()) - before; n < 4 || n > 6 {
+			t.Errorf("tried %d times in 30 seconds, want about 5", n)
+		}
+	})
+}
+
 // After an outage in which the hub still answered, every hit that was set aside arrives too.
 func TestOutageSetsHitsAside(t *testing.T) {
 	logged := run(t, always(502), func(t *testing.T, c *Client, hub *fakeHub, _ func()) {

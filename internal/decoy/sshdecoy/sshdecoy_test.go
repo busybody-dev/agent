@@ -254,6 +254,14 @@ func TestOffersWhatOpenSSHDoes(t *testing.T) {
 			t.Errorf("list %d:\ngot  %q\nwant %q", i, got[i], want)
 		}
 	}
+
+	// The kinds of key it accepts are only sent once the connection is encrypted. ssh-rsa is one too many, so that the
+	// decoy sees the keys of old clients.
+	const keys = "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com," +
+		"sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256,ssh-rsa"
+	if got := strings.Join(serverConfig(nil, nil).PublicKeyAuthAlgorithms, ","); got != keys {
+		t.Errorf("kinds of key:\ngot  %s\nwant %s", got, keys)
+	}
 }
 
 // Everything the decoy offers has to work, or a client that picks it never gets to log in.
