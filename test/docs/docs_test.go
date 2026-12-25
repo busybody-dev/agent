@@ -50,17 +50,21 @@ var limits = map[string][]sentence{
 	"sshdecoy.version": {{configDoc, "An `ssh` decoy looks like [software]."}},
 	"agent.retryEvery": {{configDoc, "the agent tries again every [seconds]."}},
 	"icmp.every":       {{protocolDoc, "reports them as one hit a [minutes]."}},
+	"icmp.maxSources":  {{protocolDoc, "The agent counts at most [value] sources at once"}},
 
 	"hubclient.path":           {{protocolDoc, "POST [value] "}},
 	"hubclient.maxBody":        {{protocolDoc, "A body is at most [MiB],"}},
 	"hubclient.requestTimeout": {{protocolDoc, "Each request times out after [seconds]."}},
-	"hubclient.heartbeatEvery": {{protocolDoc, "The agent sends a heartbeat when it starts and then every [seconds]."}},
-	"hubclient.firstRetry":     {{protocolDoc, "Tries again after [seconds], doubling"}},
-	"hubclient.maxRetry":       {{protocolDoc, "doubling up to [seconds],"}},
-	"hubclient.rejectedRetry":  {{protocolDoc, "Keeps its hits and tries again every [minutes] |"}},
-	"hubclient.maxRetryAfter":  {{protocolDoc, "Waits as long as `Retry-After` says, up to [minutes] |"}},
-	"hubclient.flushTime":      {{protocolDoc, "When the agent stops, it tries for up to [seconds] to send what's left."}},
-	"hubclient.maxQueue":       {{protocolDoc, "Hits wait in a queue in memory, of at most [MiB]."}},
+	"hubclient.heartbeatEvery": {
+		{protocolDoc, "The agent sends a heartbeat when it starts and then every [seconds]."},
+		{protocolDoc, "They ignore `Retry-After`, and keep going out every [seconds]."},
+	},
+	"hubclient.firstRetry":    {{protocolDoc, "Tries again after [seconds], doubling"}},
+	"hubclient.maxRetry":      {{protocolDoc, "doubling up to [seconds],"}},
+	"hubclient.rejectedRetry": {{protocolDoc, "Keeps its hits and tries again every [minutes] |"}},
+	"hubclient.maxRetryAfter": {{protocolDoc, "Waits as long as `Retry-After` says, up to [minutes] |"}},
+	"hubclient.flushTime":     {{protocolDoc, "When the agent stops, it tries for up to [seconds] to send what's left."}},
+	"hubclient.maxQueue":      {{protocolDoc, "Hits wait in a queue in memory, of at most [MiB]."}},
 }
 
 type sentence struct{ doc, text string }
@@ -75,7 +79,7 @@ var undocumented = []string{
 	"decoy.firstDelay", "decoy.maxDelay", "httpdecoy.reply",
 	"health.answerTime", "health.healthy", "health.interval", "health.maxMessage", "health.retryTime", "health.spare",
 	"hubclient.hitsPart", "hubclient.heartbeatsPart", "hubclient.idleTime", "hubclient.itemOverhead",
-	"icmp.echoIPv4", "icmp.echoIPv6", "icmp.maxSources",
+	"icmp.echoIPv4", "icmp.echoIPv6",
 	"packet.arrivedOn", "packet.buffer", "packet.loopback", "packet.maxPacket", "packet.netRaw",
 	"syn.flagACK", "syn.flagSYN", "syn.flagsAt", "syn.needed",
 }
