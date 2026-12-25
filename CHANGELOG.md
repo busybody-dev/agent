@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Added packet mode. If the agent has the `NET_RAW` capability, it also reports SYN scans on any port and ICMP
+  echo requests, over IPv4 and IPv6. Without it, only the decoys work, and the heartbeats say so. Set
+  `mode: listener` to turn it off.
 - Added `busybody-agent healthcheck`, for Docker and Kubernetes. It fails only when the agent is stuck, not when
   the hub can't be reached or a decoy failed. An agent that notices it's stuck exits, so let Docker or
   Kubernetes restart it.

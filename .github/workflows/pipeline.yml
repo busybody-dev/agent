@@ -38,9 +38,16 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: Known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
-      - name: Unit tests
-        run: go test -race -coverprofile=cover.out ./...
+      # NET_RAW tells the tests what to expect, so that they fail instead of testing the wrong thing.
+      - name: Unit tests without NET_RAW
+        run: go test -race -coverprofile=without.out ./...
+        env:
+          NET_RAW: "no"
+      - name: Unit tests with NET_RAW
+        run: go test -race -coverprofile=with.out -exec "$PWD/.github/scripts/with-net-raw.sh" ./...
+        env:
+          NET_RAW: "yes"
       - name: Check coverage is 100%
-        run: .github/scripts/check-coverage.sh cover.out
+        run: .github/scripts/check-coverage.sh without.out with.out
       - name: Fuzz tests
         run: .github/scripts/fuzz.sh 30s

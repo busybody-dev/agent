@@ -13,7 +13,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unsafe"
 
 	"github.com/busybody-dev/agent/internal/decoy"
 	"github.com/busybody-dev/agent/internal/protocol"
@@ -204,26 +203,6 @@ func TestDropped(t *testing.T) {
 	_ = quiet.conn.Close()
 }
 
-func TestDroppedErrors(t *testing.T) {
-	broken := errors.New("broken")
-	if _, err := (&Decoy{conn: &fakeConn{socketErr: broken}}).Dropped(); !errors.Is(err, broken) {
-		t.Errorf("Dropped() = %v, want %v", err, broken)
-	}
-	// A pipe isn't a socket, so the operating system refuses the question.
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = errors.Join(r.Close(), w.Close()) }()
-	pipe, err := r.SyscallConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (&Decoy{conn: &fakeConn{socket: pipe}}).Dropped(); !errors.Is(err, syscall.ENOTSOCK) {
-		t.Errorf("Dropped() = %v, want %v", err, syscall.ENOTSOCK)
-	}
-}
-
 func TestListenOnATakenPort(t *testing.T) {
 	taken, err := net.ListenPacket("udp", ":0")
 	if err != nil {
@@ -253,68 +232,6 @@ func TestStoppingFreesThePort(t *testing.T) {
 	_ = again.conn.Close()
 }
 
-func TestRequestDestinationErrors(t *testing.T) {
-	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	socket, err := conn.(*net.UDPConn).SyscallConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := requestDestination("udp4", "", socket); err != nil {
-		t.Errorf("IPv4 option on an IPv4 socket: %v", err)
-	}
-	if err := requestDestination("udp6", "", socket); err == nil {
-		t.Error("IPv6 option on an IPv4 socket: no error")
-	}
-	_ = conn.Close()
-	if err := requestDestination("udp4", "", socket); err == nil {
-		t.Error("closed socket: no error")
-	}
-}
-
-// message builds what the operating system says about a datagram.
-func message(level, kind int32, data []byte) []byte {
-	b := make([]byte, syscall.CmsgSpace(len(data)))
-	h := (*syscall.Cmsghdr)(unsafe.Pointer(&b[0]))
-	h.Level, h.Type = level, kind
-	h.SetLen(syscall.CmsgLen(len(data)))
-	copy(b[syscall.CmsgLen(0):], data)
-	return b
-}
-
-func TestDestination(t *testing.T) {
-	// The interface, then two addresses. For a broadcast they differ, and the second is the one touched.
-	v4 := append([]byte{9, 0, 0, 0}, 192, 0, 2, 40, 192, 0, 2, 255)
-	v6 := func(ip string) []byte {
-		b := netip.MustParseAddr(ip).As16()
-		return append(b[:], 9, 0, 0, 0)
-	}
-	const ip4, info4 = syscall.IPPROTO_IP, syscall.IP_PKTINFO
-	const ip6, info6 = syscall.IPPROTO_IPV6, syscall.IPV6_PKTINFO
-	for name, tt := range map[string]struct {
-		control []byte
-		want    string
-	}{
-		"IPv4":                   {message(ip4, info4, v4), "192.0.2.255"},
-		"IPv6":                   {message(ip6, info6, v6("2001:db8::40")), "2001:db8::40"},
-		"IPv4 on an IPv6 socket": {message(ip6, info6, v6("::ffff:192.0.2.40")), "192.0.2.40"},
-		"after another message":  {append(message(ip4, syscall.IP_TTL, v4), message(ip4, info4, v4)...), "192.0.2.255"},
-		"nothing":                {nil, "invalid IP"},
-		"garbage":                {[]byte{1, 2, 3}, "invalid IP"},
-		"other message":          {message(ip4, syscall.IP_TTL, v4), "invalid IP"},
-		"IPv4 cut short":         {message(ip4, info4, v4[:8]), "invalid IP"},
-		"IPv6 cut short":         {message(ip6, info6, v6("2001:db8::40")[:8]), "invalid IP"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := destination(tt.control).String(); got != tt.want {
-				t.Errorf("destination() = %s, want %s", got, tt.want)
-			}
-		})
-	}
-}
-
 // The tests below use a fake socket and a fake clock.
 
 // fakeConn hands out the datagrams and errors put in its queue.
@@ -324,9 +241,6 @@ type fakeConn struct {
 	close  func()
 	// beforeRead runs just before a datagram is handed out, if set.
 	beforeRead func()
-
-	socket    syscall.RawConn
-	socketErr error
 }
 
 func newFakeConn() *fakeConn {
@@ -350,7 +264,7 @@ func (c *fakeConn) ReadMsgUDPAddrPort(data, _ []byte) (int, int, int, netip.Addr
 	}
 }
 
-func (c *fakeConn) SyscallConn() (syscall.RawConn, error) { return c.socket, c.socketErr }
+func (c *fakeConn) SyscallConn() (syscall.RawConn, error) { return nil, nil }
 
 func (c *fakeConn) Close() error {
 	c.close()

@@ -185,9 +185,9 @@ Other ICMP messages aren't reported.
 }
 ```
 
-The first echo request from a source is reported straight away. If the same source keeps sending them, the
-agent counts the rest and reports them as one hit a minute. `count` is how many requests the hit covers,
-and `ts` is when the first of them arrived. `claimed` is always `true`, because the source of an ICMP
+The first echo request from a source is reported straight away. If the same source keeps sending them to the
+same address, the agent counts the rest and reports them as one hit a minute. `count` is how many requests
+the hit covers, and `ts` and `ttl` are those of the first of them. `claimed` is always `true`, because the source of an ICMP
 packet can be spoofed.
 
 ## Heartbeats
@@ -230,7 +230,8 @@ default.
 | `warnings`     | Problems that need someone's attention, in plain language                             |
 
 **`dropped_hits`** counts hits that never reached the hub, because the queue filled up, the hub refused them,
-or datagrams arrived faster than a `udp` decoy could read them.
+or datagrams or packets arrived faster than the agent could read them. In packet mode the number can be too
+high, because Linux may also count packets that the agent wouldn't have reported.
 
 **`address`** is the IP address the agent uses to reach the hub, or the proxy in between, as the agent
 sees it. Behind NAT, such as Docker's default network, that's an internal address, so the `address`

@@ -80,9 +80,17 @@ Each decoy needs its own port, except that a `udp` decoy can share a port number
 
 ## Mode
 
-- **`auto`** listens on the decoy ports. If the agent has the `NET_RAW` capability, it also catches SYN
-  scans on any port and ICMP echo requests.
+- **`auto`** listens on the decoy ports. If the agent has the `NET_RAW` capability, it also turns on packet
+  mode, which catches SYN scans on any port and ICMP echo requests.
 - **`listener`** only listens on the decoy ports.
+
+Without `NET_RAW`, `auto` works like `listener`. That's normal, for example in restricted Kubernetes
+namespaces. The log and every heartbeat say whether packet mode is on.
+
+Packet mode reports every new TCP connection to the machine, not only those to decoys. Give the agent a
+network of its own, as Docker and Kubernetes do by default. If it shares one with real services, it reports
+everyone who uses them. It ignores what the machine sends to itself, such as a connection to a proxy on the
+same machine. The decoys do report those.
 
 ## Behind a proxy
 
@@ -125,3 +133,6 @@ password.
 
 If a decoy can't open its port, for example because another program uses it, the other decoys keep running.
 The log and every heartbeat say which decoy failed and why, and the agent tries again every 30 seconds.
+
+If packet mode fails for another reason than a missing `NET_RAW`, the decoys keep running too. The log and
+every heartbeat say why. The agent doesn't try again until you restart it.

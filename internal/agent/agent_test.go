@@ -94,7 +94,8 @@ func place(t *testing.T) string { return fmt.Sprintf("@%s %d", t.Name(), os.Getp
 // runHere runs an agent that answers the healthcheck command in a place of its own, because the tests of other
 // packages run agents at the same time.
 func runHere(ctx context.Context, t *testing.T, cfg config.Config, logged io.Writer) error {
-	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)), health.NewMonitor(), place(t), stopTime)
+	return run(ctx, cfg, "2026.1225.1", slog.New(slog.NewTextHandler(logged, nil)),
+		parts{health.NewMonitor(), place(t), stopTime, openPackets})
 }
 
 func local(port uint16) string { return fmt.Sprint("127.0.0.1:", port) }
@@ -129,7 +130,7 @@ func TestAgent(t *testing.T) {
 
 	sshPort, tcpPort, udpPort, httpPort := freePort(t), freePort(t), freePort(t), freePort(t)
 	cfg := config.Config{
-		Token: config.NewSecret(token), Hub: hub.URL, Name: "fake-db-01", Tags: []string{"env=test"}, Mode: config.ModeAuto,
+		Token: config.NewSecret(token), Hub: hub.URL, Name: "fake-db-01", Tags: []string{"env=test"}, Mode: config.ModeListener,
 		Decoys: []config.Decoy{
 			{Type: config.TCP, Port: takenPort}, // First, because the others must still work.
 			{Type: config.SSH, Port: sshPort}, {Type: config.TCP, Port: tcpPort},
@@ -166,7 +167,7 @@ func TestAgent(t *testing.T) {
 		{"type": "udp", "port": float64(udpPort), "status": "listening"},
 		{"type": "http", "port": float64(httpPort), "status": "listening"},
 	}
-	if beat.Event != "heartbeat" || beat.Mode != "auto" || !reflect.DeepEqual(beat.Tags, cfg.Tags) ||
+	if beat.Event != "heartbeat" || beat.Mode != "listener" || !reflect.DeepEqual(beat.Tags, cfg.Tags) ||
 		!reflect.DeepEqual(beat.Decoys, decoys) {
 		t.Errorf("wrong heartbeat: %+v", beat)
 	}
@@ -342,7 +343,7 @@ func TestStuckAgent(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), monitor, place(t), 200*time.Millisecond)
+				done <- run(ctx, cfg, "", slog.New(slog.DiscardHandler), parts{monitor, place(t), 200 * time.Millisecond, openPackets})
 			}()
 			select {
 			case err := <-done:
@@ -363,32 +364,40 @@ func TestHealthcheckAddressInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = socket.Close() }()
-	bodies := make(chan string, 10)
+	beat := firstHeartbeat(t, config.Config{})
+	if want := []string{"The healthcheck command doesn't work for this agent: address in use"}; !reflect.DeepEqual(beat.Warnings, want) {
+		t.Errorf("warnings = %q, want %q", beat.Warnings, want)
+	}
+}
+
+// firstHeartbeat runs an agent until its first heartbeat, and returns that.
+func firstHeartbeat(t *testing.T, cfg config.Config) protocol.Heartbeat {
+	t.Helper()
+	beats := make(chan protocol.Heartbeat, 10)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		bodies <- string(body)
+		var beat protocol.Heartbeat
+		if err := json.NewDecoder(r.Body).Decode(&beat); err == nil && beat.Event == "heartbeat" {
+			beats <- beat
+		}
 	}))
 	defer hub.Close()
+	cfg.Token, cfg.Hub = config.NewSecret(token), hub.URL
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	logged := &safeBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- runHere(ctx, t, config.Config{Token: config.NewSecret(token), Hub: hub.URL}, logged) }()
+	go func() { done <- runHere(ctx, t, cfg, logged) }()
+	var beat protocol.Heartbeat
 	select {
-	case body := <-bodies:
-		if !strings.Contains(body, `"warnings":["The healthcheck command doesn't work for this agent: address in use"]`) {
-			t.Errorf("the heartbeat has no warning: %s", body)
-		}
+	case beat = <-beats:
 	case <-time.After(10 * time.Second):
-		t.Fatal("no heartbeat")
+		t.Fatalf("no heartbeat. The log says %s", logged)
 	}
 	stop()
 	if err := <-done; err != nil {
 		t.Error(err)
 	}
-	if !strings.Contains(logged.String(), "The healthcheck command doesn't work") {
-		t.Errorf("the log says %s", logged)
-	}
+	return beat
 }
 
 // Every type that can be configured must exist, or the agent would crash at startup.

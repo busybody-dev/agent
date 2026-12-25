@@ -161,7 +161,8 @@ func TestUnknownNumberOfLostHits(t *testing.T) {
 func TestHeartbeat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log := slog.New(slog.DiscardHandler)
-		a := &agent{cfg: config.Config{Mode: config.ModeListener, Tags: []string{"env=prod", "site=tlv"}}, started: time.Now()}
+		a := &agent{cfg: config.Config{Mode: config.ModeListener, Tags: []string{"env=prod", "site=tlv"}}, started: time.Now(),
+			packets: &packetMode{mode: &fakeDecoy{dropped: 10}}}
 		for port, result := range []any{
 			&fakeDecoy{dropped: 2}, syscall.EADDRINUSE, &fakeDecoy{dropped: 5}, &fakeDecoy{droppedErr: errors.New("no idea")},
 		} {
@@ -182,7 +183,8 @@ func TestHeartbeat(t *testing.T) {
 		want.UptimeS = 90
 		want.Mode = "listener"
 		want.Tags = []string{"env=prod", "site=tlv"}
-		want.DroppedHits = 7
+		want.DroppedHits = 17
+		want.PacketMode = true
 		want.Decoys = []protocol.DecoyStatus{
 			{Type: "tcp", Port: 1, Status: protocol.Listening},
 			{Type: "tcp", Port: 2, Status: protocol.Failed, Error: "address in use"},

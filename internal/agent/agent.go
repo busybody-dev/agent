@@ -19,6 +19,7 @@ type agent struct {
 	cfg     config.Config
 	started time.Time
 	decoys  []*supervisor
+	packets *packetMode
 	// warnings are problems that last as long as the agent runs.
 	warnings []string
 }
@@ -29,25 +30,37 @@ const stopTime = 8 * time.Second
 // Run runs the agent until ctx is done. It returns an error if the agent can't start, or if it got stuck and has
 // to be restarted. A decoy that can't open its port, or a hub that can't be reached, doesn't stop the agent.
 func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
-	return run(ctx, cfg, version, log, health.NewMonitor(), health.Address(), stopTime)
+	return run(ctx, cfg, version, log, parts{
+		monitor:       health.NewMonitor(),
+		healthAddress: health.Address(),
+		stopTime:      stopTime,
+		openPackets:   openPackets,
+	})
 }
 
-func run(ctx context.Context, cfg config.Config, version string, log *slog.Logger, monitor *health.Monitor,
-	healthAddress string, stopTime time.Duration) error {
+// parts are the things that tests replace.
+type parts struct {
+	monitor       *health.Monitor
+	healthAddress string
+	stopTime      time.Duration
+	openPackets   func([]config.Decoy) (decoy.Decoy, error)
+}
+
+func run(ctx context.Context, cfg config.Config, version string, log *slog.Logger, parts parts) error {
 	client, err := hubclient.New(cfg, version, log)
 	if err != nil {
 		return err
 	}
 	log.Info("The agent is starting.", "version", version, "name", cfg.Name, "hub", cfg.Hub)
 
-	a := &agent{cfg: cfg, started: time.Now()}
-	if socket, err := health.Listen(healthAddress); err != nil {
+	a := &agent{cfg: cfg, started: time.Now(), packets: &packetMode{log: log}}
+	if socket, err := health.Listen(parts.healthAddress); err != nil {
 		a.warnings = append(a.warnings, "The healthcheck command doesn't work for this agent: "+decoy.Reason(err))
 		log.Error("The healthcheck command doesn't work for this agent. Everything else does. Check that no other "+
 			"agent runs in the same place.", "reason", decoy.Reason(err))
 	} else {
 		defer func() { _ = socket.Close() }()
-		go monitor.Answer(socket)
+		go parts.monitor.Answer(socket)
 	}
 
 	// Try every port before the first heartbeat, so that it says which decoys work.
@@ -56,6 +69,9 @@ func run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		s.open()
 		a.decoys = append(a.decoys, s)
 	}
+	if cfg.Mode == config.ModeAuto {
+		a.packets.open(cfg.Decoys, parts.openPackets)
+	}
 
 	// Sending goes on until the decoys have stopped, so that their last hits still go out.
 	serveCtx, stopServing := context.WithCancel(ctx)
@@ -63,12 +79,13 @@ func run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	sendCtx, stopSending := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopSending()
 	var sending, serving sync.WaitGroup
-	sending.Go(func() { client.Run(sendCtx, a.heartbeat, monitor.Promise) })
+	sending.Go(func() { client.Run(sendCtx, a.heartbeat, parts.monitor.Promise) })
+	serving.Go(func() { a.packets.run(serveCtx, client.Report) })
 	for _, s := range a.decoys {
 		serving.Go(func() { s.run(serveCtx, client.Report) })
 	}
 
-	stuck := monitor.Watch(ctx)
+	stuck := parts.monitor.Watch(ctx)
 	log.Info("The agent is stopping.")
 	stopped := make(chan struct{})
 	go func() {
@@ -81,7 +98,7 @@ func run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	select {
 	case <-stopped:
 		log.Info("The agent stopped.")
-	case <-time.After(stopTime):
+	case <-time.After(parts.stopTime):
 		if stuck == "" {
 			stuck = "stopping"
 		}
@@ -99,13 +116,19 @@ func (a *agent) heartbeat() protocol.Heartbeat {
 	h.Mode = string(a.cfg.Mode)
 	h.Tags = append(h.Tags, a.cfg.Tags...)
 	h.Warnings = append(h.Warnings, a.warnings...)
-	for _, s := range a.decoys {
-		status, dropped, warning := s.status()
-		h.Decoys = append(h.Decoys, status)
+	add := func(dropped int, warning string) {
 		h.DroppedHits += dropped
 		if warning != "" {
 			h.Warnings = append(h.Warnings, warning)
 		}
 	}
+	for _, s := range a.decoys {
+		status, dropped, warning := s.status()
+		h.Decoys = append(h.Decoys, status)
+		add(dropped, warning)
+	}
+	on, dropped, warning := a.packets.status()
+	h.PacketMode = on
+	add(dropped, warning)
 	return h
 }

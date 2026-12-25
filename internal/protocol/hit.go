@@ -30,7 +30,7 @@ type Hit struct {
 	Decoy  *Decoy `json:"decoy,omitempty"`
 	Source Source `json:"source"`
 	Dest   Dest   `json:"dest"`
-	// Detail is what was captured: a Capture or an Attempt.
+	// Detail is what was captured: a Capture, an Attempt, a SYN or an Echo.
 	Detail any `json:"detail"`
 }
 
@@ -70,6 +70,21 @@ type Capture struct {
 // Attempt is the detail of a login attempt that is its own hit, separate from the connection it came in on.
 type Attempt struct {
 	Login Login `json:"login"`
+}
+
+// SYN is the detail of a TCP SYN. Its TTL and window size hint at the operating system that sent it.
+type SYN struct {
+	// BytesIn is always 0, because there is no connection yet.
+	BytesIn int    `json:"bytes_in"`
+	TTL     uint8  `json:"ttl"`
+	Window  uint16 `json:"window"`
+}
+
+// Echo is the detail of one or more ICMP echo requests from the same source.
+type Echo struct {
+	Count int `json:"count"`
+	// TTL is the one of the first of them.
+	TTL uint8 `json:"ttl"`
 }
 
 // Login is what a client tried to log in with. It looks the same for every type of decoy. Everything in it is
