@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- The [README](README.md) now starts with what the agent is for, who it's for and why you can trust it in your network.
+  Nothing changes in how the agent works.
 - [Install](docs/install.md#sizing) now says how much CPU, memory and disk an agent needs.
 - [Install](docs/install.md#kubernetes-with-helm) now says how to make the Helm chart always install the same image, by
   its digest.
