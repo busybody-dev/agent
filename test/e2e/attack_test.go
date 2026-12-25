@@ -21,7 +21,7 @@ import (
 
 // The test starts its own binary in other containers, to do these jobs there.
 func TestMain(m *testing.M) {
-	jobs := map[string]func(string) error{"": nil, "attack": attack, "ports": ports, "hold": hold}
+	jobs := map[string]func(string) error{"": nil, "attack": attack, "ssh": attackSSH, "ports": ports, "hold": hold}
 	job, known := jobs[os.Getenv("JOB")]
 	switch {
 	case !known:

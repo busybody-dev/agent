@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Added [install instructions](docs/install.md) for Docker, Docker Compose and Kubernetes. Every release now runs
+  these examples first, so they keep working.
 - The agent is now released as an image, `ghcr.io/busybody-dev/agent`. It doesn't run as root, and works with a
   read-only filesystem and without any capability. Every image is tested, signed and comes with an SBOM. See
   the [README](README.md) for how to run it. It works on 64-bit Intel, AMD and ARM machines.

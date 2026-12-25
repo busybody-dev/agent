@@ -155,6 +155,13 @@ func (h *hub) receive(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// forget removes everything that arrived until now.
+func (h *hub) forget() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.events = nil
+}
+
 // from returns the events of one kind from one agent. Of a hit that was sent twice, partial and then complete,
 // it returns the last.
 func (h *hub) from(agent, kind string) []event {

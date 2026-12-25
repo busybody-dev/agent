@@ -5,4 +5,7 @@
 //
 //	docker build --build-arg VERSION=2026.1225.1 -t agent .
 //	CGO_ENABLED=0 IMAGE=agent VERSION=2026.1225.1 go test -tags e2e ./test/e2e
+//
+// The tests that start with TestDocs run the examples in the docs. They also need Docker Compose, kind, kubectl and
+// sudo. Leave them out with -skip '^TestDocs'.
 package e2e

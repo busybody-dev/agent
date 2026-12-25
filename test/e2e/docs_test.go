@@ -1,0 +1,357 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// These tests run the examples in the docs as they are, on the built image. So an example that stops working stops
+// the release.
+
+// examples has a part of every example in the docs, to recognise it by.
+var examples = map[string][]string{
+	"README.md":             {runDocker, "cosign verify "}, // cosign can only check a released image. release.sh does.
+	"docs/install.md":       {runDocker, macvlan, compose, secret, manifest, logs},
+	"docs/configuration.md": {configFile, variables, probe},
+}
+
+const (
+	runDocker  = "docker run --detach"
+	macvlan    = "--driver macvlan"
+	compose    = "services:"
+	secret     = "kubectl create secret"
+	manifest   = "kind: Deployment"
+	logs       = "docker logs"
+	configFile = "token: ${BUSYBODY_TOKEN}"
+	variables  = "BUSYBODY_TOKEN=<your token>\n"
+	probe      = "livenessProbe:"
+)
+
+func read(t *testing.T, file string) string {
+	t.Helper()
+	data, err := os.ReadFile("../../" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func codeBlocks(t *testing.T, file string) []string {
+	t.Helper()
+	var blocks []string
+	for _, m := range regexp.MustCompile("(?ms)^```[a-z]+\n(.*?)^```$").FindAllStringSubmatch(read(t, file), -1) {
+		blocks = append(blocks, m[1])
+	}
+	return blocks
+}
+
+func TestDocsHaveNoOtherExamples(t *testing.T) {
+	for file, parts := range examples {
+		blocks := codeBlocks(t, file)
+		if len(blocks) != len(parts) {
+			t.Errorf("%s has %d examples, and %d are tested. Add a test for the new one", file, len(blocks), len(parts))
+		}
+		for _, part := range parts {
+			example(t, file, part)
+		}
+	}
+	if example(t, "README.md", runDocker) != example(t, "docs/install.md", runDocker) {
+		t.Error("README.md and docs/install.md start the agent in different ways")
+	}
+	unindent := regexp.MustCompile(`(?m)^ +`)
+	if !strings.Contains(unindent.ReplaceAllString(example(t, "docs/install.md", manifest), ""),
+		unindent.ReplaceAllString(example(t, "docs/configuration.md", probe), "")) {
+		t.Error("docs/configuration.md and docs/install.md have different liveness probes")
+	}
+}
+
+// example returns the one code block in the file that has this part.
+func example(t *testing.T, file, part string) string {
+	t.Helper()
+	blocks := slices.DeleteFunc(codeBlocks(t, file), func(b string) bool { return !strings.Contains(b, part) })
+	if len(blocks) != 1 {
+		t.Fatalf("%s has %d examples with %q, want 1", file, len(blocks), part)
+	}
+	return blocks[0]
+}
+
+// address stands for the machine's own, which the docs say to fill in.
+const address = "192.0.2.9"
+
+// fill puts in what the reader has to, and the image to test. Port 22 may be in use here, so it becomes 2222.
+func fill(t *testing.T, example string) string {
+	t.Helper()
+	const image = "ghcr.io/busybody-dev/agent:latest"
+	filled := strings.NewReplacer("<your token>", token, "<the address of this machine>", address, "22:22", "2222:22",
+		image, os.Getenv("IMAGE")).Replace(example)
+	if left := regexp.MustCompile(`<[a-z ]+>`).FindString(filled); left != "" {
+		t.Fatalf("the test doesn't know what to put in place of %s", left)
+	}
+	return filled
+}
+
+// docsSay checks that a command which the test uses is in the docs, and returns it.
+func docsSay(t *testing.T, command string) string {
+	t.Helper()
+	if !strings.Contains(read(t, "docs/install.md"), command) {
+		t.Fatalf("docs/install.md no longer says %q", command)
+	}
+	return command
+}
+
+// shell runs a script in a folder, and returns what it printed.
+func shell(t *testing.T, dir, script string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-euc", script)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func mustShell(t *testing.T, dir, script string) string {
+	t.Helper()
+	out, err := shell(t, dir, script)
+	if err != nil {
+		t.Fatalf("%v\n%s\nprinted:\n%s", err, script, out)
+	}
+	return out
+}
+
+func write(t *testing.T, dir, file, content string) {
+	t.Helper()
+	// The agent isn't root in its container, so everyone must be able to read the file.
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// gatewayOf returns the IPv4 address of this machine in a Docker network.
+func gatewayOf(t *testing.T, network string) string {
+	t.Helper()
+	for _, ip := range strings.Fields(docker(t, "network", "inspect", network, "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}")) {
+		if net.ParseIP(ip).To4() != nil {
+			return ip
+		}
+	}
+	t.Fatalf("the network %s has no gateway", network)
+	return ""
+}
+
+// toHub are the options that make an example use the test's hub instead of the real one.
+func toHub(h *hub) string {
+	return "--volume " + h.cert + ":/hub.crt:ro --env SSL_CERT_FILE=/hub.crt --env BUSYBODY_HUB=" + h.url + " "
+}
+
+var sshAndPostgres = []decoy{{"ssh", 22, "listening", ""}, {"tcp", 5432, "listening", ""}}
+
+// checkReport checks the agent's first heartbeat.
+func checkReport(t *testing.T, h *hub, agent string, packetMode bool, decoys []decoy) event {
+	t.Helper()
+	waitFor(t, "the first heartbeat", func() bool { return len(h.from(agent, "heartbeat")) > 0 })
+	b := h.from(agent, "heartbeat")[0]
+	if *b.PacketMode != packetMode || !slices.Equal(b.Decoys, decoys) || len(b.Warnings) != 0 {
+		t.Errorf("wrong heartbeat: %+v", b)
+	}
+	return b
+}
+
+func waitForHit(t *testing.T, h *hub, agent string, port int) {
+	t.Helper()
+	waitFor(t, "the hit", func() bool {
+		return slices.ContainsFunc(h.from(agent, "hit"), func(e event) bool { return e.Via == "listener" && e.Dest.Port == port })
+	})
+}
+
+// touch connects to the ssh decoy that an example publishes.
+func touch(t *testing.T) {
+	t.Helper()
+	conn, err := net.Dial("tcp", "127.0.0.1:2222")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	banner := make([]byte, 4)
+	if _, err := io.ReadFull(conn, banner); err != nil || string(banner) != "SSH-" {
+		t.Errorf("the decoy answered %q, %v", banner, err)
+	}
+}
+
+func TestDocsDocker(t *testing.T) {
+	h := newHub(t, gatewayOf(t, "bridge"))
+	image := os.Getenv("IMAGE")
+	t.Cleanup(func() { docker(t, "rm", "--force", "fake-db-01") })
+	mustShell(t, "", strings.Replace(fill(t, example(t, "docs/install.md", runDocker)), image, toHub(h)+image, 1))
+	if b := checkReport(t, h, "fake-db-01", true, sshAndPostgres); b.Address != address {
+		t.Errorf("address = %s", b.Address)
+	}
+	touch(t)
+	waitForHit(t, h, "fake-db-01", 22)
+	command, _, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
+	if out := mustShell(t, "", command); !strings.Contains(out, "Packet mode is on.") {
+		t.Errorf("%s:\n%s", command, out)
+	}
+	mustShell(t, "", docsSay(t, "docker rm --force fake-db-01"))
+}
+
+func TestDocsConfiguration(t *testing.T) {
+	h := newHub(t, gatewayOf(t, "bridge"))
+	dir := t.TempDir()
+	write(t, dir, "busybody.yaml", example(t, "docs/configuration.md", configFile))
+	write(t, dir, "variables", fill(t, example(t, "docs/configuration.md", variables)))
+	for name, options := range map[string]string{
+		"file":      docsSay(t, "--volume ./busybody.yaml:/etc/busybody/busybody.yaml:ro") + " --env BUSYBODY_TOKEN=" + token,
+		"variables": "--env-file variables",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h.forget()
+			id := mustShell(t, dir, "docker run --detach --read-only --cap-drop ALL "+options+" "+toHub(h)+os.Getenv("IMAGE"))
+			t.Cleanup(func() { docker(t, "rm", "--force", id) })
+			b := checkReport(t, h, "fake-db-02", false, append(slices.Clone(sshAndPostgres), decoy{"udp", 161, "listening", ""}, decoy{"http", 8080, "listening", ""}))
+			if !slices.Equal(b.Tags, []string{"env=prod", "team=data"}) {
+				t.Errorf("tags = %q", b.Tags)
+			}
+		})
+	}
+}
+
+// With an address of its own, the container can't reach this machine, so there's no hub here.
+func TestDocsMacvlan(t *testing.T) {
+	const card = "busybody-e2e"
+	mustShell(t, "", "sudo ip link add "+card+" type dummy && sudo ip link set "+card+" up")
+	t.Cleanup(func() { mustShell(t, "", "sudo ip link del "+card) })
+	t.Cleanup(func() { mustShell(t, "", "docker rm --force fake-db-01; docker network rm decoys") })
+	mustShell(t, "", strings.Replace(example(t, "docs/install.md", macvlan), "parent=eth0", "parent="+card, 1))
+
+	docsSay(t, "replace\n`--publish` and `BUSYBODY_ADDRESS` in the command above with `--network decoys --ip 192.0.2.50`")
+	run := regexp.MustCompile(`(?m)^  --(publish|env BUSYBODY_ADDRESS=).*\n`).ReplaceAllString(fill(t, example(t, "docs/install.md", runDocker)), "")
+	image := os.Getenv("IMAGE")
+	mustShell(t, "", strings.Replace(run, image, "--network decoys --ip 192.0.2.50 --env BUSYBODY_HUB=https://192.0.2.1:1 "+image, 1))
+	waitFor(t, "the agent", func() bool { return strings.Contains(docker(t, "logs", "fake-db-01"), "Packet mode is on.") })
+	docker(t, append([]string{"run", "--rm"}, helper(t, "ssh", "192.0.2.50", "decoys")...)...)
+}
+
+func TestDocsCompose(t *testing.T) {
+	h := newHub(t, gatewayOf(t, "bridge"))
+	dir := t.TempDir()
+	write(t, dir, "compose.yaml", fill(t, example(t, "docs/install.md", compose)))
+	if out, err := shell(t, dir, "docker compose config"); err == nil || !strings.Contains(out, "put it in .env") {
+		t.Errorf("without a token: %v\n%s", err, out)
+	}
+	write(t, dir, ".env", "BUSYBODY_TOKEN="+token+"\n")
+	// Compose adds this file to the first by itself.
+	write(t, dir, "compose.override.yaml", "services:\n  fake-db-01:\n    network_mode: bridge\n    volumes: ['"+h.cert+":/hub.crt:ro']\n"+
+		"    environment: {SSL_CERT_FILE: /hub.crt, BUSYBODY_HUB: '"+h.url+"'}\n")
+	t.Cleanup(func() { mustShell(t, dir, "docker compose down") })
+	mustShell(t, dir, docsSay(t, "docker compose up --detach"))
+	if b := checkReport(t, h, "fake-db-01", true, sshAndPostgres); b.Address != address {
+		t.Errorf("address = %s", b.Address)
+	}
+	touch(t)
+	waitForHit(t, h, "fake-db-01", 22)
+}
+
+// kustomization changes the example to use the test's hub, in the folder where the example is.
+const kustomization = `resources: [fake-db-01.yaml]
+configMapGenerator:
+  - name: hub
+    files: [hub.crt]
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: fake-db-01}
+      spec:
+        template:
+          spec:
+            volumes: [{name: hub, configMap: {name: hub}}]
+            containers:
+              - name: agent
+                volumeMounts: [{name: hub, mountPath: /hub}]
+                env:
+                  - {name: SSL_CERT_FILE, value: /hub/hub.crt}
+                  - {name: BUSYBODY_HUB, value: "THE-HUB"}
+`
+
+func TestDocsKubernetes(t *testing.T) {
+	const cluster = "busybody-e2e"
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "config"))
+	t.Cleanup(func() { mustShell(t, "", "kind delete cluster --name "+cluster) })
+	mustShell(t, "", "kind create cluster --wait 2m --name "+cluster)
+	mustShell(t, "", "kind load docker-image --name "+cluster+" "+os.Getenv("IMAGE"))
+	h := newHub(t, gatewayOf(t, "kind"))
+	createSecret := fill(t, example(t, "docs/install.md", secret))
+	file := fill(t, example(t, "docs/install.md", manifest))
+	folder := func(file string) string {
+		dir := t.TempDir()
+		cert, err := os.ReadFile(h.cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, "hub.crt", string(cert))
+		write(t, dir, "fake-db-01.yaml", file)
+		write(t, dir, "kustomization.yaml", strings.Replace(kustomization, "THE-HUB", h.url, 1))
+		return dir
+	}
+	dir := folder(file)
+	const rollout = "kubectl rollout status deployment/fake-db-01 --timeout 90s"
+	apply := docsSay(t, "kubectl apply --filename fake-db-01.yaml")
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := shell(t, "", "kubectl get pods,events --all-namespaces; kubectl describe pods; kubectl logs deployment/fake-db-01")
+			t.Log(out)
+		}
+	})
+
+	mustShell(t, dir, createSecret)
+	if out := mustShell(t, dir, apply+" --dry-run=server"); strings.Contains(out, "Warning") {
+		t.Errorf("%s:\n%s", apply, out)
+	}
+	mustShell(t, dir, "kubectl apply --kustomize . && "+rollout)
+	checkReport(t, h, "fake-db-01", true, sshAndPostgres)
+	mustShell(t, dir, "kubectl exec deployment/fake-db-01 -- busybody-agent healthcheck")
+	ip := mustShell(t, dir, "kubectl get service fake-db-01 --output jsonpath={.spec.clusterIP}")
+	waitFor(t, "the service", func() bool {
+		out, err := shell(t, "", "docker exec "+cluster+"-control-plane timeout 5 bash -c 'head -c 4 </dev/tcp/"+ip+"/22'")
+		return err == nil && out == "SSH-"
+	})
+	waitForHit(t, h, "fake-db-01", 22)
+	_, command, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
+	if out := mustShell(t, dir, command); !strings.Contains(out, "Packet mode is on.") {
+		t.Errorf("%s:\n%s", command, out)
+	}
+	mustShell(t, dir, docsSay(t, "kubectl rollout restart deployment/fake-db-01")+" && "+rollout)
+
+	// The strict namespaces refuse NET_RAW, and nothing else in the example.
+	docsSay(t, "Remove the `add` line there.")
+	without := regexp.MustCompile(`(?m)^ +add: .*\n`).ReplaceAllString(file, "")
+	strict := folder(without)
+	for _, level := range []string{"baseline", "restricted"} {
+		mustShell(t, "", "kubectl create namespace "+level+" && kubectl label namespace "+level+" pod-security.kubernetes.io/enforce="+level)
+		if out := mustShell(t, dir, apply+" --dry-run=server --namespace "+level); !strings.Contains(out, `must not include "NET_RAW"`) {
+			t.Errorf("the %s namespace accepts NET_RAW:\n%s", level, out)
+		}
+		if out := mustShell(t, strict, apply+" --dry-run=server --namespace "+level); strings.Contains(out, "Warning") {
+			t.Errorf("the %s namespace refuses the example without NET_RAW:\n%s", level, out)
+		}
+	}
+	mustShell(t, strict, "kubectl delete deployment fake-db-01 --cascade=foreground && kubectl config set-context --current --namespace restricted")
+	mustShell(t, strict, createSecret)
+	h.forget()
+	mustShell(t, strict, "kubectl apply --kustomize . && "+rollout)
+	checkReport(t, h, "fake-db-01", false, sshAndPostgres)
+}

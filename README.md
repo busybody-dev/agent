@@ -6,6 +6,8 @@ does, you want to know.
 
 ## Run it
 
+Here is how with Docker. For Docker Compose and Kubernetes, see [install](docs/install.md).
+
 Copy the agent's token from the hub, and choose the decoys:
 
 ```bash
