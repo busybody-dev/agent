@@ -54,14 +54,16 @@ doesn't touch the others.
 - **Listener** is always on. It sees full connections to decoy ports.
 - **Packet mode** is added when raw packets are available (`NET_RAW`). It catches SYN scans
   (`nmap -sS`) on any port that reaches the agent's network namespace, and records the source and SYN
-  only. It also catches ICMP echo requests, over IPv4 and IPv6, but no other ICMP messages. The
-  operating system answers them; the agent never does.
+  only. It catches FIN, NULL and Xmas scans (`-sF`, `-sN` and `-sX`) in the same way, and records their
+  TCP flags too: any packet without SYN, ACK or RST, which no real connection sends. It also catches ICMP
+  echo requests, over IPv4 and IPv6, but no other ICMP messages. The operating system answers them; the
+  agent never does.
 - With `mode: auto`, missing `NET_RAW` is normal (restricted Kubernetes namespaces drop it). Fall back
   to listener only and report that mode; don't exit.
 - Each hit says which mode saw it. A scan followed by a connection is reported by both.
-- The source address of a SYN or an ICMP packet can be spoofed; a completed TCP handshake proves it. Keep
-  the two distinct in every hit.
-- Packet hits also carry the TTL and, for a SYN, the TCP window size, which the hub uses for its source OS
+- The source address of a SYN, another scan packet or an ICMP packet can be spoofed; a completed TCP
+  handshake proves it. Keep the two distinct in every hit.
+- Packet hits also carry the TTL and, for TCP, the window size, which the hub uses for its source OS
   hint.
 
 ## Talking to the hub

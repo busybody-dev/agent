@@ -41,7 +41,7 @@ func TestPacketModeOff(t *testing.T) {
 		"no NET_RAW": {os.NewSyscallError("socket", syscall.EPERM), "", "level=INFO"},
 		"forbidden":  {os.NewSyscallError("socket", syscall.EACCES), "", "level=INFO"},
 		"broken": {&net.OpError{Op: "listen", Err: os.NewSyscallError("socket", syscall.EPROTONOSUPPORT)},
-			"Packet mode doesn't work, so SYN scans and ICMP echo requests aren't seen: protocol not supported", "level=ERROR"},
+			"Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: protocol not supported", "level=ERROR"},
 	} {
 		var logged bytes.Buffer
 		p := &packetMode{log: slog.New(slog.NewTextHandler(&logged, nil))}
@@ -70,7 +70,7 @@ func TestPacketModeThatStopsWorking(t *testing.T) {
 		wantPackets(t, p, true, 3, "The number of hits lost by packet mode is unknown: no idea")
 		d.broken <- net.ErrClosed
 		<-done
-		wantPackets(t, p, false, 3, "Packet mode doesn't work, so SYN scans and ICMP echo requests aren't seen: "+net.ErrClosed.Error())
+		wantPackets(t, p, false, 3, "Packet mode doesn't work, so SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "+net.ErrClosed.Error())
 	})
 }
 
@@ -79,7 +79,7 @@ func TestPacketModeInTrouble(t *testing.T) {
 	var logged bytes.Buffer
 	d := &fakeDecoy{dropped: 3}
 	p := &packetMode{log: slog.New(slog.NewTextHandler(&logged, nil)), mode: d}
-	const warning = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: "
+	const warning = "Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "
 	p.trouble(syscall.ENOMEM)
 	p.trouble(errors.Join(syscall.ENOMEM, syscall.ENOMEM)) // Another source has the same problem.
 	wantPackets(t, p, true, 3, warning+"cannot allocate memory")

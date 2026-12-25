@@ -82,7 +82,8 @@ var undocumented = []string{
 	"hubclient.hitsPart", "hubclient.heartbeatsPart", "hubclient.idleTime", "hubclient.itemOverhead",
 	"icmp.echoIPv4", "icmp.echoIPv6",
 	"packet.arrivedOn", "packet.buffer", "packet.loopback", "packet.maxPacket", "packet.netRaw",
-	"syn.flagACK", "syn.flagSYN", "syn.flagsAt", "syn.needed",
+	"packet.FlagsAt", "packet.FIN", "packet.SYN", "packet.RST", "packet.PSH", "packet.ACK", "packet.URG", "packet.ECE",
+	"packet.CWR", "packet.tcpNeeded",
 }
 
 // sourceCode is what the code declares, by its name with the package in front.
@@ -372,7 +373,11 @@ func TestFields(t *testing.T) {
 				seen("decoy", event["decoy"])
 			}
 			seen("dest", event["dest"])
-			seen(fmt.Sprint(event["via"], " ", event["dest"].(map[string]any)["proto"]), event["detail"])
+			what := fmt.Sprint(event["via"], " ", event["dest"].(map[string]any)["proto"])
+			if event["detail"].(map[string]any)["flags"] != nil {
+				what += " with flags"
+			}
+			seen(what, event["detail"])
 		}
 	}
 	example := func(what string) []string { return slices.Collect(maps.Keys(examples[what])) }
@@ -388,6 +393,7 @@ func TestFields(t *testing.T) {
 		"protocol.Dest":        example("dest"),
 		"protocol.DecoyStatus": example("status"),
 		"protocol.SYN":         example("packet tcp"),
+		"protocol.Stealth":     example("packet tcp with flags"),
 		"protocol.Echo":        example("packet icmp"),
 	}
 	for name, fields := range source(t).structs {

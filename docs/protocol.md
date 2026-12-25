@@ -167,6 +167,28 @@ data and `claimed` is always `true`.
 
 `ttl` and `window` come from the packet and hint at the source's operating system.
 
+### FIN, NULL and Xmas scans
+
+Some scans never send a SYN, to stay unnoticed. Packet mode reports every TCP packet without SYN, ACK or RST, on any
+port, because no real connection sends one. Each is a hit, and `claimed` is always `true`.
+
+```json
+{
+  "id": "f3d9a1c4-52b7-4e08-9c6d-2a7b8e1f5d66",
+  "event": "hit",
+  "agent": "fake-db-01",
+  "ts": "2026-11-25T00:05:09.655Z",
+  "via": "packet",
+  "source": { "ip": "192.0.2.14", "port": 43211, "claimed": true },
+  "dest": { "ip": "192.0.2.40", "port": 3389, "proto": "tcp" },
+  "detail": { "flags": ["fin", "psh", "urg"], "ttl": 52, "window": 1024 }
+}
+```
+
+`flags` holds the TCP flags in the packet: `fin`, `psh`, `urg`, `ece` and `cwr`. They tell the scans apart: a FIN scan has
+only `fin`, an Xmas scan has `fin`, `psh` and `urg`, and a NULL scan has none, so its list is empty. Only these hits have
+`flags`. A `packet` hit on `tcp` without it is a SYN.
+
 ### ICMP
 
 Packet mode also reports ICMP echo requests (pings), over IPv4 and IPv6. `proto` is `icmp` for both.
@@ -225,7 +247,7 @@ default.
 | `version`      | The agent's version                                                                   |
 | `uptime_s`     | Seconds since the agent started                                                       |
 | `mode`         | The mode set in the config                                                            |
-| `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and ICMP aren't seen                        |
+| `packet_mode`  | Whether packet mode is on. With `false`, only the decoys see anything: SYN, FIN, NULL and Xmas scans, and ICMP, aren't seen |
 | `address`      | Where attackers reach the decoys: an IP or FQDN. See below                            |
 | `tags`         | Tags from the config, for rules to match on                                           |
 | `decoys`       | Every configured decoy, `listening` or `failed`. A failed one can't open its port, or can't read what arrives there. It says why in `error`, and the agent keeps trying |

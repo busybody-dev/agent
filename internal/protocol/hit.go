@@ -30,7 +30,7 @@ type Hit struct {
 	Decoy  *Decoy `json:"decoy,omitempty"`
 	Source Source `json:"source"`
 	Dest   Dest   `json:"dest"`
-	// Detail is what was captured: a Capture, an Attempt, a SYN or an Echo.
+	// Detail is what was captured: a Capture, an Attempt, a SYN, a Stealth or an Echo.
 	Detail any `json:"detail"`
 }
 
@@ -87,6 +87,14 @@ type SYN struct {
 	BytesIn int    `json:"bytes_in"`
 	TTL     uint8  `json:"ttl"`
 	Window  uint16 `json:"window"`
+}
+
+// Stealth is the detail of a TCP packet that no real connection has, as FIN, NULL and Xmas scans send.
+type Stealth struct {
+	// Flags are the names of the TCP flags in the packet, such as "fin". A NULL scan has none.
+	Flags  []string `json:"flags"`
+	TTL    uint8    `json:"ttl"`
+	Window uint16   `json:"window"`
 }
 
 // Echo is the detail of one or more ICMP echo requests from the same source.

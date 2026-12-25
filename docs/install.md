@@ -38,8 +38,9 @@ everyone.
 
 ### An address of its own
 
-Through published ports, the agent sees only what touches those ports. To catch scans of every port, give the
-container its own address in your network, with Docker's macvlan driver:
+Through published ports, the agent sees only what touches those ports. It doesn't see FIN, NULL and Xmas scans at all,
+because Docker doesn't pass them on. To catch every kind of scan, on every port, give the container its own address in
+your network, with Docker's macvlan driver:
 
 ```bash
 docker network create --driver macvlan --opt parent=eth0 \
