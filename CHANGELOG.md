@@ -4,6 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- [Install](docs/install.md#sizing) now says how much CPU, memory and disk an agent needs.
 - [Install](docs/install.md#kubernetes-with-helm) now says how to make the Helm chart always install the same image, by
   its digest.
 - Once a release is on GitHub, its version can no longer be moved to other code.

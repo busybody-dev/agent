@@ -10,6 +10,7 @@ proxy](configuration.md#behind-a-proxy). Every setting is in [configuration](con
 - [Docker Compose](#docker-compose)
 - [Kubernetes with Helm](#kubernetes-with-helm)
 - [Kubernetes without Helm](#kubernetes-without-helm)
+- [Sizing](#sizing)
 - [Check that it works](#check-that-it-works)
 - [Update](#update)
 
@@ -202,6 +203,18 @@ spec:
   `externalTrafficPolicy` to `Local`. Without that, Kubernetes can replace the attacker's address with a node's.
   Also set `BUSYBODY_ADDRESS` to the address that people outside see.
 - **Don't add probes on the decoy ports,** such as a `tcpSocket` probe. Every one would be reported as a hit.
+
+## Sizing
+
+The agent is a small, stateless service. You can stop, move or replace it at any time, and it needs very little:
+
+- **CPU:** a tenth of a core is generally enough. In Docker, that's `--cpus 0.1`.
+- **Memory:** about 10 MiB until something touches a decoy. A limit of 256 MiB, or `--memory 256m`, is enough for up
+  to four decoys. Add 32 MiB for each one after that.
+- **Disk:** only the image, which is less than 20 MB. The agent never writes to disk, so it needs no volume. Hits that
+  are still waiting for the hub are only in memory, so a restart can lose those.
+
+With Helm, set the CPU and memory in `resources`.
 
 ## Check that it works
 

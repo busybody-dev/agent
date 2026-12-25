@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -472,6 +474,48 @@ func TestDocsHostNetwork(t *testing.T) {
 		mustShell(t, "", strings.Replace(run, image, options+image, 1))
 		checkReport(t, h, "fake-db-01", true, []decoy{ssh, {"tcp", 5432, "listening", ""}})
 		docker(t, "rm", "--force", "fake-db-01")
+	}
+}
+
+// The agent must work with what "Sizing" says is enough.
+func TestDocsSizing(t *testing.T) {
+	n := newNetwork(t)
+	limits := docsSay(t, "--cpus 0.1") + " " + docsSay(t, "--memory 256m")
+	id := n.agent(t, "sizing", strings.Fields(limits)...)
+	n.heartbeat(t, "sizing")
+
+	docsSay(t, "about 10 MiB until something touches a decoy")
+	used := docker(t, "stats", "--no-stream", "--format", "{{.MemUsage}}", id)
+	var mib float64
+	if _, err := fmt.Sscanf(used, "%fMiB / 256MiB", &mib); err != nil || mib > 20 {
+		t.Errorf("it uses %s of memory (%v), want about 10MiB", used, err)
+	}
+	docsSay(t, "only the image, which is less than 20 MB")
+	if size, err := strconv.Atoi(docker(t, "image", "inspect", "--format", "{{.Size}}", os.Getenv("IMAGE"))); err != nil || size >= 20_000_000 {
+		t.Errorf("the image has %d bytes (%v), want less than 20 MB", size, err)
+	}
+	docsSay(t, "The agent never writes to disk") // It can't: these tests run it with a read-only one.
+
+	ip := docker(t, "inspect", id, "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+	const many = 200
+	var all sync.WaitGroup
+	for range many {
+		all.Go(func() {
+			conn, err := net.Dial("tcp", net.JoinHostPort(ip, "5432"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			if _, err := conn.Write(make([]byte, 64<<10)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	waitFor(t, "every hit", func() bool { return len(n.hub.from("sizing", "hit")) >= many })
+	if state := docker(t, "inspect", id, "--format", "{{.State.Status}} {{.RestartCount}}"); state != "running 0" {
+		t.Errorf("the agent is %s after %d connections", state, many)
 	}
 }
 
