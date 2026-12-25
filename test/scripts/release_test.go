@@ -75,7 +75,7 @@ func release(version string) []string {
 func releasable(t *testing.T, last string) *place {
 	t.Helper()
 	p := history(t)
-	p.env = append(p.env, "GITHUB_REPOSITORY=busybody-dev/agent", "GITHUB_SHA=abc")
+	p.env = append(p.env, "GITHUB_REPOSITORY=busybody-dev/agent", "GITHUB_SHA=abc", "GITHUB_OUTPUT="+p.dir+"/output")
 	p.fake(map[string]string{
 		"gh": `case "$*" in "release list"*) echo "` + last + `";; "release create"*) cp notes.md "$PLACE/published";; esac`,
 		"docker": `case "$*" in *imagetools\ inspect\ ` + charts + `*) echo sha256:4567;; *imagetools\ inspect*) echo ` + digest + `;;
@@ -127,6 +127,10 @@ func TestRelease(t *testing.T) {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
 	}
 
+	if got := p.read("output"); got != "released=true\n" {
+		t.Errorf("output = %q", got)
+	}
+
 	// The very first release has everything.
 	p = releasable(t, "")
 	p.want(outcome{ok: true}, "release.sh", release("2026.1225.7")...)
@@ -161,6 +165,10 @@ func TestNothingToRelease(t *testing.T) {
 			want = want[:1]
 		}
 		equal(t, "calls", p.calls(), want)
+		// The pipeline checks the release only if there is one.
+		if released := p.read("output") != ""; released != (c.says == "") {
+			t.Errorf("released = %v", released)
+		}
 	})
 	// A newer release that was faster already has this change too.
 	p := releasable(t, "2026.1225.30")
@@ -185,4 +193,56 @@ func TestReleaseFails(t *testing.T) {
 	p.want(outcome{false, "usage"}, "release.sh")
 	p.want(outcome{false, "usage"}, "release.sh", "2026.1225.7")
 	p.want(outcome{false, "usage"}, "release.sh", "2026.1225.7", "agent-2026.1225.7.tgz")
+}
+
+// published returns a place where the version is released, with these versions of the image and chart as the newest.
+func published(t *testing.T, version, latest, newest string) *place {
+	t.Helper()
+	p := newPlace(t)
+	p.env = append(p.env, "GITHUB_REPOSITORY=busybody-dev/agent")
+	p.fake(map[string]string{
+		"docker": `case "$*" in *inspect*) echo ` + latest + `;; esac`,
+		"helm":   `case "$*" in template*) echo '          image: "` + repo + `:` + version + `"';; show*) printf 'appVersion: 9\nversion: ` + newest + `\n';; esac`,
+		"cosign": "",
+	})
+	return p
+}
+
+func TestCheckRelease(t *testing.T) {
+	const version = "2026.1225.70000"
+	const verify = "cosign verify --certificate-identity https://github.com/busybody-dev/agent/.github/workflows/pipeline.yml@refs/heads/main" +
+		" --certificate-oidc-issuer https://token.actions.githubusercontent.com "
+	calls := []string{
+		verify + repo + ":" + version,
+		verify + charts + "/agent:" + version,
+		"docker pull " + repo + ":" + version,
+		"helm template check oci://" + charts + "/agent --version " + version + " --set token=x,decoys[0].type=ssh,decoys[0].port=22",
+		"docker pull " + repo + ":latest",
+		`docker image inspect ` + repo + `:latest --format {{index .Config.Labels "org.opencontainers.image.version"}}`,
+		"helm show chart oci://" + charts + "/agent",
+	}
+	each(t, map[string]struct {
+		installs, latest, newest string
+		outcome
+	}{
+		"right":                      {version, version, version, outcome{true, version + " is out"}},
+		"a newer one came out":       {version, "2026.1225.100000", "2026.1226.1", outcome{true, version + " is out"}},
+		"latest is older":            {version, "2026.1225.60000", version, outcome{false, "The latest image is 2026.1225.60000, which is older"}},
+		"the newest chart is older":  {version, version, "2026.1224.235959", outcome{false, "The newest chart is 2026.1224.235959, which is older"}},
+		"latest has no version":      {version, "", version, outcome{false, "The latest image is"}},
+		"the chart installs another": {version + "1", version, version, outcome{false, "The chart doesn't install " + repo + ":" + version}},
+	}, func(t *testing.T, c struct {
+		installs, latest, newest string
+		outcome
+	}) {
+		p := published(t, c.installs, c.latest, c.newest)
+		p.want(c.outcome, "check-release.sh", version)
+		want := calls
+		if c.installs != version {
+			want = calls[:4]
+		}
+		equal(t, "calls", p.calls(), want)
+	})
+	failAtEveryCall(t, len(calls), func() *place { return published(t, version, version, version) }, func(*place) {}, "check-release.sh", version)
+	published(t, version, version, version).want(outcome{false, "usage"}, "check-release.sh")
 }

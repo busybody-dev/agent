@@ -226,6 +226,8 @@ jobs:
     # One at a time, so that "latest" never goes back to an older version.
     concurrency:
       group: release
+    outputs:
+      released: ${{ steps.release.outputs.released }}
     permissions:
       contents: write # Publish the release notes.
       packages: write # Push the image.
@@ -242,6 +244,7 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         id: syft
       - name: Release
+        id: release
         run: |
           for file in *.tar; do docker load --input "$file"; done
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
@@ -250,3 +253,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYFT: ${{ steps.syft.outputs.cmd }}
           VERSION: ${{ needs.build.outputs.version }}
+
+  check-release:
+    name: Check the release (${{ matrix.arch }})
+    needs: [build, release]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            machine: ubuntu-24.04
+          - arch: arm64
+            machine: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # This job never logs in to the registry, so it gets what everyone gets.
+      - name: Get the release and check its signatures
+        run: .github/scripts/check-release.sh "$VERSION"
+      - name: End-to-end tests on the released image
+        run: go test -tags e2e -count=1 -timeout 4m -skip '^TestDocs' -v ./test/e2e
+        env:
+          CGO_ENABLED: "0"
+          IMAGE: ghcr.io/${{ github.repository }}:${{ needs.build.outputs.version }}

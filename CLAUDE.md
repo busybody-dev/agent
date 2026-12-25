@@ -128,6 +128,8 @@ One pipeline runs on every push and every pull request. Each stage starts only i
    passes.
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
+5. **Check the release:** on a clean machine without a login, download the image and the chart as users do, check
+   their signatures and run the end-to-end tests on them. If this fails, fix forward.
 
 The Helm chart in `charts/agent` goes through the same stages, and is released with the image under the same version.
 Its values have the same names as the agent's settings, so a new setting is added to both.

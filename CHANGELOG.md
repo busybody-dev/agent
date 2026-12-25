@@ -4,6 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- After each release, the pipeline now downloads the image and the Helm chart the way you do, and tests them again.
 - Added a Helm chart, `oci://ghcr.io/busybody-dev/charts/agent`. Its settings have the same names as in the config
   file, and it's released and signed together with the image, under the same version. See
   [install](docs/install.md#kubernetes-with-helm).

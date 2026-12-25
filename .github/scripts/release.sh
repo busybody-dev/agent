@@ -66,3 +66,4 @@ docker buildx imagetools create --tag "$repo:latest" "$signed"
   printf '\n**Helm chart:** `oci://%s/agent`, version `%s`\n\n`%s`\n' "$charts" "$version" "$chart_digest"
 } >notes.md
 gh release create "$version" --target "$GITHUB_SHA" --title "$version" --notes-file notes.md --latest
+echo "released=true" >>"$GITHUB_OUTPUT"
