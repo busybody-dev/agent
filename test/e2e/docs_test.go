@@ -302,16 +302,20 @@ func checkFromDevice(t *testing.T, h *hub) {
 
 	docsSay(t, "A scan of `localhost` never reaches the agent")
 	h.forget()
+	docsSay(t, "It doesn't see FIN, NULL and Xmas scans at all,\nbecause Docker doesn't pass them on.")
 	scan := fill(t, example(t, "docs/install.md", nmap))
-	// The scan of localhost is first. Hits arrive in order, so if it caused one, that's here before the device's.
+	// These scans are first. Hits arrive in order, so if they caused one, that's here before the last one's.
+	for _, kind := range []string{"-sF", "-sN", "-sX"} {
+		mustShell(t, "", onDevice+strings.Replace(scan, "-sS", "-n "+kind, 1)) // -n doesn't wait for DNS.
+	}
 	for _, command := range []string{strings.Replace(scan, address, "127.0.0.1", 1), onDevice + scan} {
 		if out := mustShell(t, "", command); !strings.Contains(out, "2222/tcp open") {
 			t.Errorf("%s:\n%s", command, out)
 		}
 	}
 	for _, e := range hits(t, h, "packet", device) {
-		if e.Source.IP != device || e.Dest.Port != 22 {
-			t.Errorf("a scan hit that isn't from the device: %+v", e)
+		if e.Source.IP != device || e.Dest.Port != 22 || e.Detail["flags"] != nil {
+			t.Errorf("a scan hit that isn't a SYN from the device: %+v", e)
 		}
 	}
 

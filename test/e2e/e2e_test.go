@@ -269,24 +269,6 @@ func checkHits(t *testing.T, hits []event, want []string, from, to string) {
 	}
 }
 
-// Docker passes a SYN on through a published port, but not the packets of other scans, because they belong to no
-// connection. If that changes, the docs have to change too.
-func TestPublishedPorts(t *testing.T) {
-	docsSay(t, "It doesn't see FIN, NULL and Xmas scans at all,\nbecause Docker doesn't pass them on.")
-	n := newNetwork(t)
-	id := n.agent(t, "published", "--cap-add", "NET_RAW", "--publish", n.gateway+":5432:5432")
-	n.heartbeat(t, "published")
-	attacker := start(t, helper(t, "scan", n.gateway, "bridge")...)
-	if code := docker(t, "wait", attacker); code != "0" {
-		t.Fatalf("the scan failed: %s", docker(t, "logs", attacker))
-	}
-	stop(t, id) // It first sends the hits it still has.
-	hits := n.hub.from("published", "hit")
-	if len(hits) != 1 || hits[0].Via != "packet" || hits[0].Dest.Port != 5432 || hits[0].Detail["flags"] != nil {
-		t.Errorf("hits = %+v, want only the SYN", hits)
-	}
-}
-
 // The hub gets a hit for a connection that is still open, and later the complete one. Both have the same ID, so that the
 // hub can tell that they're the same hit.
 func TestUpdatesHit(t *testing.T) {
