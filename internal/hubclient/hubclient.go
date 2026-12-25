@@ -57,12 +57,15 @@ type Client struct {
 	request *http.Request
 	// proxy is where the agent connects instead of the hub. It's nil when there is no proxy.
 	proxy *url.URL
-	http  *http.Client
 	queue *queue
 
 	// Hits and heartbeats are sent separately, so each has its own state.
 	hits       state
 	heartbeats state
+	// They also don't share connections. When the agent stops, it gives up on a heartbeat, and Go can then close the
+	// connection just after a request for hits started to use it. The hub could get those hits twice.
+	hitsHTTP       *http.Client
+	heartbeatsHTTP *http.Client
 	// failures counts the temporary problems since hits last got through.
 	failures int
 	// promise says that a part works, and will say so again within a certain time.
@@ -99,24 +102,29 @@ func newClient(cfg config.Config, version string, log *slog.Logger,
 		log:     log,
 		request: request,
 		proxy:   proxy,
-		http: &http.Client{
-			Timeout: requestTimeout,
-			// A redirect could send the token to another address.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			// This leaves HTTP/2 off, which keeps a stuck request for hits from holding up the heartbeats on the
-			// same connection.
-			Transport: &http.Transport{
-				Proxy:                  http.ProxyURL(proxy),
-				TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-				IdleConnTimeout:        90 * time.Second,
-				MaxResponseHeaderBytes: 64 << 10,
-				DisableCompression:     true,
-			},
-		},
-		queue:      newQueue(),
-		hits:       state{log: log.With("sending", "hits")},
-		heartbeats: state{log: log.With("sending", "heartbeats")},
+		queue:   newQueue(),
+
+		hits:           state{log: log.With("sending", "hits")},
+		heartbeats:     state{log: log.With("sending", "heartbeats")},
+		hitsHTTP:       newHTTP(proxy),
+		heartbeatsHTTP: newHTTP(proxy),
 	}, nil
+}
+
+// newHTTP returns an HTTP client with connections of its own.
+func newHTTP(proxy *url.URL) *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
+		// A redirect could send the token to another address.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			Proxy:                  http.ProxyURL(proxy),
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+			IdleConnTimeout:        90 * time.Second,
+			MaxResponseHeaderBytes: 64 << 10,
+			DisableCompression:     true,
+		},
+	}
 }
 
 // Report queues a hit to be sent. It never waits for the hub, and is safe to use from several goroutines at
@@ -205,7 +213,7 @@ func (c *Client) flush(ctx context.Context) {
 // deliver sends hits. It returns the ones that still have to be sent, and how long to wait before that.
 func (c *Client) deliver(ctx context.Context, batch []item) (rest []item, wait time.Duration) {
 	c.promise(hitsPart, requestTimeout)
-	answer := c.post(ctx, body(batch))
+	answer := c.post(ctx, c.hitsHTTP, body(batch))
 	switch answer.kind {
 	case accepted:
 		c.hits.ok()
@@ -287,7 +295,7 @@ func (c *Client) sendHeartbeat(ctx context.Context, h protocol.Heartbeat) {
 		c.log.Error("A heartbeat can't be written as JSON. Please report this bug.")
 		return
 	}
-	answer := c.post(ctx, data)
+	answer := c.post(ctx, c.heartbeatsHTTP, data)
 	switch {
 	case answer.kind == accepted:
 		c.heartbeats.ok()
@@ -314,12 +322,12 @@ func (c *Client) localAddress(ctx context.Context) string {
 }
 
 // post makes one request. It never reads the body of the answer.
-func (c *Client) post(ctx context.Context, data []byte) answer {
+func (c *Client) post(ctx context.Context, client *http.Client, data []byte) answer {
 	request := c.request.Clone(ctx)
 	request.Header.Set("Authorization", "Bearer "+c.token.Reveal())
 	request.Body = io.NopCloser(bytes.NewReader(data))
 	request.ContentLength = int64(len(data))
-	response, err := c.http.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return answer{kind: temporary, err: err}
 	}
