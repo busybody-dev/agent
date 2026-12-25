@@ -97,6 +97,10 @@ func TestRecordsIPv6(t *testing.T) {
 	port, hits, stop := start(t)
 	conn, err := net.Dial("tcp", net.JoinHostPort("::1", port))
 	if err != nil {
+		// GitHub Actions sets CI. A skipped test looks like a passing one there, so fail instead.
+		if os.Getenv("CI") != "" {
+			t.Fatal("the pipeline must test IPv6:", err)
+		}
 		t.Skip("this machine has no IPv6:", err)
 	}
 	_ = conn.Close()
