@@ -68,9 +68,10 @@ from the file.
 after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256
 connections open at once. Any more are reported, then closed straight away.
 
-An `ssh` decoy looks like OpenSSH on Ubuntu. It gives the same version and offers the same algorithms, except for a few
-that the agent doesn't have, so someone who compares them closely can still tell the difference. It reports every login attempt as its own hit, and allows a few
-per connection, as a real server does. Its host keys are new each time the agent starts.
+An `ssh` decoy looks like OpenSSH on Ubuntu. It gives the same version and offers the same algorithms, except for a
+few that the agent doesn't have, so someone who compares them closely can still tell the difference. It reports every
+login attempt as its own hit, and allows a few per connection, as a real server does. Its host keys are new each time
+the agent starts.
 
 A `tcp` decoy never replies. An `http` decoy answers every request the same way, by asking for a username
 and password (HTTP Basic authentication), so every login looks wrong. It closes the connection after each

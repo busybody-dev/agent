@@ -268,8 +268,9 @@ left. The rest is lost.
 
 1. Check the token on every request, and answer `401` if it's wrong.
 2. Answer `2xx` only once the events are safely stored. Until then the agent still has them.
-3. Expect repeats: if an answer gets lost, or the connection closes without one, the same event arrives again. Keep one event per `id`. A
-   complete hit replaces a partial one with the same `id`, never the other way round.
+3. Expect repeats: if an answer gets lost, or the connection closes without one, the same event arrives again.
+   Keep one event per `id`. A complete hit replaces a partial one with the same `id`, never the other way
+   round.
 4. Don't rely on order. Hits can arrive late, or after newer ones, so sort by `ts`.
 5. Ignore fields you don't know, and answer `2xx` to `event` types you don't know.
 6. Treat everything in `detail` as hostile. Never run it, render it as HTML or put it in a log
