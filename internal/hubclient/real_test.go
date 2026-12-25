@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,6 +161,65 @@ func TestReusesConnections(t *testing.T) {
 	}
 	if len(addresses) != 1 {
 		t.Errorf("%d connections, want 1", len(addresses))
+	}
+}
+
+// A hub, or what's in front of it, closes a connection that isn't used for a while. If that happens just as the agent
+// uses it again, the event must still arrive. A heartbeat that fails isn't sent again, so the hub would miss it.
+func TestConnectionClosedByTheHub(t *testing.T) {
+	var mu sync.Mutex
+	addresses := map[string]bool{}
+	var bodies []string
+	c, logged := connect(t, func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if addresses[r.RemoteAddr] {
+			panic(http.ErrAbortHandler) // The connection closes without an answer.
+		}
+		addresses[r.RemoteAddr] = true
+		if len(r.Header.Values("Idempotency-Key")) != 0 {
+			t.Error("the agent sends a header that the docs don't have")
+		}
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+	}, tls.VersionTLS13, true)
+	for _, data := range []string{"1", "2", "3"} {
+		if answer := c.post(t.Context(), []byte(data)); answer.kind != accepted {
+			t.Errorf("request %s failed: %v", data, answer.err)
+		}
+	}
+	if !slices.Equal(bodies, []string{"1", "2", "3"}) || logged.Len() != 0 {
+		t.Errorf("the hub got %q, want each request once. The log says %s", bodies, logged)
+	}
+}
+
+// A hub that closes every connection must not make the agent try without a pause.
+func TestHubThatNeverAnswers(t *testing.T) {
+	var requests atomic.Int32
+	c, _ := connect(t, func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+		panic(http.ErrAbortHandler)
+	}, tls.VersionTLS13, true)
+	if answer := c.post(t.Context(), []byte("x")); answer.kind != temporary || requests.Load() != 1 {
+		t.Errorf("%d requests, and the answer means %d, want 1 request and a temporary problem", requests.Load(), answer.kind)
+	}
+}
+
+// Without file handles, the agent can't look up its address. It's still the same as before.
+func TestAddressIsRemembered(t *testing.T) {
+	var addresses []string
+	c, _ := connect(t, func(_ http.ResponseWriter, r *http.Request) {
+		var h protocol.Heartbeat
+		_ = json.NewDecoder(r.Body).Decode(&h)
+		addresses = append(addresses, h.Address)
+	}, tls.VersionTLS13, true)
+	hub := c.request.URL.Host
+	for _, host := range []string{"hub.invalid", hub, "hub.invalid"} {
+		c.proxy = &url.URL{Scheme: "http", Host: host} // Only used to look up the address.
+		c.sendHeartbeat(t.Context(), protocol.NewHeartbeat(time.Now()))
+	}
+	if !slices.Equal(addresses, []string{"", "127.0.0.1", "127.0.0.1"}) {
+		t.Errorf("addresses = %q, want none, and then the same one twice", addresses)
 	}
 }
 

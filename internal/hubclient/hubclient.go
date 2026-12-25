@@ -2,6 +2,7 @@ package hubclient
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -65,6 +66,8 @@ type Client struct {
 	heartbeats state
 	// failures counts the temporary problems since hits last got through.
 	failures int
+	// lastAddress is this machine's own address in the last heartbeat that had one.
+	lastAddress string
 	// promise says that a part works, and will say so again within a certain time.
 	promise func(part string, within time.Duration)
 }
@@ -186,20 +189,29 @@ func (c *Client) sendHits(ctx, requests context.Context) {
 	}
 }
 
-// flush makes one last attempt to send what's left. It doesn't wait and try again, because whatever stops the
-// agent won't wait long either.
+// flush tries to send what's left, until flushTime is over. It gives up earlier if the hub wants it to wait longer than
+// that.
 func (c *Client) flush(ctx context.Context) {
-	for wait := time.Duration(0); wait == 0; {
+	end := time.Now().Add(flushTime)
+	for ctx.Err() == nil {
 		batch := c.queue.take()
 		if len(batch) == 0 {
 			return
 		}
-		var rest []item
-		rest, wait = c.deliver(ctx, batch)
+		c.failures = 0 // There's no time for long waits.
+		rest, wait := c.deliver(ctx, batch)
 		c.queue.putBack(rest)
+		if wait >= time.Until(end) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
 	}
-	waiting, _ := c.queue.counts()
-	c.log.Error("The agent stopped before every hit was sent. The rest are lost.", "hits", waiting)
+	if waiting, _ := c.queue.counts(); waiting > 0 {
+		c.log.Error("The agent stopped before every hit was sent. The rest are lost.", "hits", waiting)
+	}
 }
 
 // deliver sends hits. It returns the ones that still have to be sent, and how long to wait before that.
@@ -277,7 +289,9 @@ func (c *Client) sendHeartbeat(ctx context.Context, h protocol.Heartbeat) {
 	h.Version = c.version
 	h.Address = c.address
 	if h.Address == "" {
-		h.Address = c.localAddress(ctx)
+		// Looking it up can fail when an attack on the decoys has used up all file handles.
+		c.lastAddress = cmp.Or(c.localAddress(ctx), c.lastAddress)
+		h.Address = c.lastAddress
 	}
 	_, dropped := c.queue.counts()
 	h.DroppedHits += dropped
@@ -317,8 +331,12 @@ func (c *Client) localAddress(ctx context.Context) string {
 func (c *Client) post(ctx context.Context, data []byte) answer {
 	request := c.request.Clone(ctx)
 	request.Header.Set("Authorization", "Bearer "+c.token.Reveal())
-	request.Body = io.NopCloser(bytes.NewReader(data))
+	request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
+	request.Body, _ = request.GetBody()
 	request.ContentLength = int64(len(data))
+	// A hub can close a connection just as the agent uses it again. This tells Go that it's safe to send the request
+	// again on a new one, because every event has an ID. A header without a value isn't sent.
+	request.Header["Idempotency-Key"] = nil
 	response, err := c.http.Do(request)
 	if err != nil {
 		return answer{kind: temporary, err: err}
