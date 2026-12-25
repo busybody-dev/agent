@@ -51,6 +51,9 @@ docker network create --driver macvlan --opt parent=eth0 \
 that nothing else uses and that your DHCP server doesn't give out. The machine that runs the container can't
 reach it at that address, so test it from another one. Many cloud networks and Wi-Fi don't allow macvlan.
 
+`--network host` also catches scans of every port, but only use it on a machine that does nothing else, because every
+connection to it becomes a hit. Decoys on ports below 1024 then need `--user 0 --cap-add NET_BIND_SERVICE`.
+
 ## Docker Compose
 
 Save this as `compose.yaml`, and put `BUSYBODY_TOKEN=<your token>` in a file named `.env` next to it:

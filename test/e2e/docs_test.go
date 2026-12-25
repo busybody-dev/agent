@@ -380,6 +380,24 @@ func TestDocsSharedNetwork(t *testing.T) {
 	}
 }
 
+func TestDocsHostNetwork(t *testing.T) {
+	h := newHub(t, gatewayOf(t, "bridge"))
+	image := os.Getenv("IMAGE")
+	run := regexp.MustCompile(`(?m)^  --publish .*\n`).ReplaceAllString(fill(t, example(t, "docs/install.md", runDocker)), "")
+	// Port 22 may be in use here, so this is another one below 1024.
+	run = strings.Replace(run, image, toHub(h)+"--env BUSYBODY_DECOYS=ssh:1022,tcp:5432 "+docsSay(t, "--network host")+" "+image, 1)
+	docsSay(t, "Decoys on ports below 1024 then need `--user 0 --cap-add NET_BIND_SERVICE`.")
+	for options, ssh := range map[string]decoy{
+		"":                                     {"ssh", 1022, "failed", "permission denied"},
+		"--user 0 --cap-add NET_BIND_SERVICE ": {"ssh", 1022, "listening", ""},
+	} {
+		h.forget()
+		mustShell(t, "", strings.Replace(run, image, options+image, 1))
+		checkReport(t, h, "fake-db-01", true, []decoy{ssh, {"tcp", 5432, "listening", ""}})
+		docker(t, "rm", "--force", "fake-db-01")
+	}
+}
+
 // With an address of its own, the container can't reach this machine, so there's no hub here.
 func TestDocsMacvlan(t *testing.T) {
 	const card = "busybody-e2e"
