@@ -7,15 +7,17 @@ The agent needs a token and at least one decoy. Everything else has a default.
 
 ## Settings
 
-| Setting   | Variable           | Default                       | What it is                                       |
-| --------- | ------------------ | ----------------------------- | ------------------------------------------------ |
-| `token`   | `BUSYBODY_TOKEN`   | Required                      | Proves to the hub which agent this is. Copy it from the hub |
-| `decoys`  | `BUSYBODY_DECOYS`  | Required, at least one        | The decoys to open. See [Decoys](#decoys)        |
-| `name`    | `BUSYBODY_NAME`    | The machine's hostname        | What the hub calls this agent, such as `fake-db-02` |
-| `tags`    | `BUSYBODY_TAGS`    | None                          | Tags for hub rules to match on, such as `env=prod` |
-| `address` | `BUSYBODY_ADDRESS` | The agent's own IP address    | The IP or FQDN where attackers reach the decoys. The hub shows it as the agent's address |
-| `mode`    | `BUSYBODY_MODE`    | `auto`                        | `auto` or `listener`. See [Mode](#mode)          |
-| `hub`     | `BUSYBODY_HUB`     | `https://ingest.busybody.dev` | Where to send hits. It must use HTTPS            |
+| Setting   | Variable           | Default                       | Example                   | What it is |
+| --------- | ------------------ | ----------------------------- | ------------------------- | ---------- |
+| `token`   | `BUSYBODY_TOKEN`   | Required                      | `<your token>`            | Proves to the hub which agent this is. Copy it from the hub |
+| `decoys`  | `BUSYBODY_DECOYS`  | Required, at least one        | `ssh:22,tcp:5432`         | The decoys to open. See [Decoys](#decoys) |
+| `name`    | `BUSYBODY_NAME`    | The machine's hostname        | `fake-db-02`              | What the hub calls this agent |
+| `tags`    | `BUSYBODY_TAGS`    | None                          | `env=prod,team=data`      | Tags for hub rules to match on |
+| `address` | `BUSYBODY_ADDRESS` | The agent's own IP address    | `db-02.example.com`       | The IP or FQDN where attackers reach the decoys. The hub shows it as the agent's address |
+| `mode`    | `BUSYBODY_MODE`    | `auto`                        | `listener`                | `auto` or `listener`. See [Mode](#mode) |
+| `hub`     | `BUSYBODY_HUB`     | `https://ingest.busybody.dev` | `https://hub.example.com` | Where to send hits. It must use HTTPS |
+
+The examples are for variables. In [a file](#with-a-file), tags and decoys are lists.
 
 In Docker, set `name`, because a container's hostname is a random ID by default. With Docker's default
 network, set `address` too, because the agent's own address there is an internal one that attackers don't use.

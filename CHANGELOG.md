@@ -4,6 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- [Configuration](docs/configuration.md#settings) now has an example of every setting.
 - [Install](docs/install.md#an-address-of-its-own) now says when to use `--network host`, and what it needs.
 - If the agent shares the network of a machine that runs Docker, as with `--network host`, packet mode no longer reports
   connections from the machine to itself, such as the agent's own to a hub or proxy there.
