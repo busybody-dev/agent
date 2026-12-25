@@ -6,6 +6,7 @@ What changed, for the people who run the agent. Newest first.
 
 - [Install](docs/install.md#check-that-it-works) now says how to test a login and a scan, and to do it from another
   device.
+- Every command in the docs, and every way to use a proxy, is now tried on the image itself for each release.
 - When a setting is wrong, the agent no longer counts a missing config file or an unknown `BUSYBODY_` variable as
   another problem. Both are fine by themselves, so it now mentions them in a note.
 - The daily check for updates to what the agent is built with now runs at 11:11 UTC.

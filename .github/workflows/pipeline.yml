@@ -209,8 +209,10 @@ jobs:
       - name: Load the image
         run: docker load --input amd64.tar
       # Docker, Compose, Helm and a small Kubernetes cluster, which GitHub's machines already have the tools for.
+      - name: Install nmap
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends nmap
       - name: Run the examples in the docs
-        run: go test -tags e2e -count=1 -timeout 8m -run '^TestDocs' -v ./test/e2e
+        run: go test -tags e2e -count=1 -timeout 8m -run '^TestDocs' -skip '^TestDocsReleased$' -v ./test/e2e
         env:
           CGO_ENABLED: "0"
           IMAGE: agent:amd64
@@ -287,3 +289,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           IMAGE: ghcr.io/${{ github.repository }}:${{ needs.build.outputs.version }}
+      - name: Run the examples in the docs that need a release
+        run: go test -tags e2e -count=1 -timeout 4m -run '^TestDocsReleased$' -v ./test/e2e
+        env:
+          CGO_ENABLED: "0"

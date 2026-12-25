@@ -21,8 +21,8 @@ import (
 
 // examples has a part of every example in the docs, to recognise it by.
 var examples = map[string][]string{
-	"README.md":             {runDocker, "cosign verify "}, // cosign can only check a released image. release.sh does.
-	"docs/install.md":       {runDocker, macvlan, compose, helmValues, helmInstall, secret, manifest, logs},
+	"README.md":             {runDocker, verify},
+	"docs/install.md":       {runDocker, macvlan, compose, helmValues, helmInstall, secret, manifest, logs, login, nmap},
 	"docs/configuration.md": {configFile, variables, probe},
 }
 
@@ -38,6 +38,9 @@ const (
 	configFile  = "token: ${BUSYBODY_TOKEN}"
 	variables   = "BUSYBODY_TOKEN=<your token>\n"
 	probe       = "livenessProbe:"
+	login       = "ssh -o"
+	nmap        = "sudo nmap"
+	verify      = "cosign verify "
 )
 
 func read(t *testing.T, file string) string {
@@ -78,6 +81,19 @@ func TestDocsHaveNoOtherExamples(t *testing.T) {
 	}
 }
 
+// Commands and options can also be inside the text. Each must be part of an example, or be used in this file.
+func TestDocsHaveNoOtherCommands(t *testing.T) {
+	inText := regexp.MustCompile("`((?:docker|kubectl|helm|ssh|sudo|cosign|busybody-agent) [^`]+|--[^`]+)`")
+	for file := range examples {
+		tested := read(t, "test/e2e/docs_test.go") + strings.Join(codeBlocks(t, file), "")
+		for _, m := range inText.FindAllStringSubmatch(read(t, file), -1) {
+			if !strings.Contains(tested, m[1]) {
+				t.Errorf("%s says %q, which has no test", file, m[1])
+			}
+		}
+	}
+}
+
 // example returns the one code block in the file that has this part.
 func example(t *testing.T, file, part string) string {
 	t.Helper()
@@ -88,15 +104,15 @@ func example(t *testing.T, file, part string) string {
 	return blocks[0]
 }
 
-// address stands for the machine's own, which the docs say to fill in.
-const address = "192.0.2.9"
+// address is the one of this machine that newDevice's device sees, which the docs say to fill in.
+const address = "198.51.100.1"
 
 // fill puts in what the reader has to, and the image to test. Port 22 may be in use here, so it becomes 2222.
 func fill(t *testing.T, example string) string {
 	t.Helper()
 	const image = "ghcr.io/busybody-dev/agent:latest"
-	filled := strings.NewReplacer("<your token>", token, "<the address of this machine>", address, "22:22", "2222:22",
-		image, os.Getenv("IMAGE")).Replace(example)
+	filled := strings.NewReplacer("<your token>", token, "<the address of this machine>", address, "<its address>", address,
+		"22:22", "2222:22", "-p 22 ", "-p 2222 ", "ssh -o", "ssh -p 2222 -o", image, os.Getenv("IMAGE")).Replace(example)
 	if left := regexp.MustCompile(`<[a-z ]+>`).FindString(filled); left != "" {
 		t.Fatalf("the test doesn't know what to put in place of %s", left)
 	}
@@ -106,10 +122,13 @@ func fill(t *testing.T, example string) string {
 // docsSay checks that a command which the test uses is in the docs, and returns it.
 func docsSay(t *testing.T, command string) string {
 	t.Helper()
-	if !strings.Contains(read(t, "docs/install.md"), command) {
-		t.Fatalf("docs/install.md no longer says %q", command)
+	for file := range examples {
+		if strings.Contains(read(t, file), command) {
+			return command
+		}
 	}
-	return command
+	t.Fatalf("the docs no longer say %q", command)
+	return ""
 }
 
 // shell runs a script in a folder, and returns what it printed.
@@ -196,17 +215,126 @@ func TestDocsDocker(t *testing.T) {
 	h := newHub(t, gatewayOf(t, "bridge"))
 	image := os.Getenv("IMAGE")
 	t.Cleanup(func() { docker(t, "rm", "--force", "fake-db-01") })
-	mustShell(t, "", strings.Replace(fill(t, example(t, "docs/install.md", runDocker)), image, toHub(h)+image, 1))
-	if b := checkReport(t, h, "fake-db-01", true, sshAndPostgres); b.Address != address {
+	withUDP := docsSay(t, "--publish 161:161/udp") + " --env BUSYBODY_DECOYS=ssh:22,tcp:5432,udp:161 "
+	mustShell(t, "", strings.Replace(fill(t, example(t, "docs/install.md", runDocker)), image, toHub(h)+withUDP+image, 1))
+	if b := checkReport(t, h, "fake-db-01", true, append(slices.Clone(sshAndPostgres), decoy{"udp", 161, "listening", ""})); b.Address != address {
 		t.Errorf("address = %s", b.Address)
 	}
-	touch(t)
-	waitForHit(t, h, "fake-db-01", 22)
+	docsSay(t, "--publish 2222:22") // This is how the test starts it.
+	checkFromDevice(t, h)
 	command, _, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
 	if out := mustShell(t, "", command); !strings.Contains(out, "Packet mode is on.") {
 		t.Errorf("%s:\n%s", command, out)
 	}
 	mustShell(t, "", docsSay(t, "docker rm --force fake-db-01"))
+}
+
+// newDevice adds another device to a network that this machine is in, and returns what to put before a command to run
+// it there.
+func newDevice(t *testing.T) string {
+	t.Helper()
+	const name = "busybody-e2e"
+	t.Cleanup(func() { mustShell(t, "", "sudo ip netns del "+name) })
+	mustShell(t, "", "sudo ip netns add "+name+" && sudo ip link add "+name+" type veth peer name eth0 netns "+name+
+		" && sudo ip addr add "+address+"/24 dev "+name+" && sudo ip link set "+name+" up"+
+		" && sudo ip -n "+name+" addr add "+device+"/24 dev eth0 && sudo ip -n "+name+" link set eth0 up")
+	return "sudo ip netns exec " + name + " "
+}
+
+const device = "198.51.100.2"
+
+// hits returns the hits of one mode, after waiting for the first from this address.
+func hits(t *testing.T, h *hub, via, from string) []event {
+	t.Helper()
+	of := func() []event {
+		return slices.DeleteFunc(h.from("fake-db-01", "hit"), func(e event) bool { return e.Via != via })
+	}
+	waitFor(t, "a "+via+" hit from "+from, func() bool {
+		return slices.ContainsFunc(of(), func(e event) bool { return e.Source.IP == from })
+	})
+	return of()
+}
+
+// checkFromDevice tries the agent as "Check that it works" says to, from another device and from this machine.
+func checkFromDevice(t *testing.T, h *hub) {
+	t.Helper()
+	onDevice := newDevice(t)
+
+	docsSay(t, "a login through `localhost` shows\nDocker's internal address as the source")
+	touch(t)
+	hits(t, h, "listener", gatewayOf(t, "bridge"))
+
+	docsSay(t, "A scan of `localhost` never reaches the agent")
+	h.forget()
+	scan := fill(t, example(t, "docs/install.md", nmap))
+	for command, want := range map[string]string{scan: "2222/tcp open", strings.Replace(scan, address, "127.0.0.1", 1): "2222/tcp open"} {
+		if !strings.Contains(command, "127.0.0.1") {
+			command = onDevice + command
+		}
+		if out := mustShell(t, "", command); !strings.Contains(out, want) {
+			t.Errorf("%s:\n%s", command, out)
+		}
+	}
+	for _, e := range hits(t, h, "packet", device) {
+		if e.Source.IP != device || e.Dest.Port != 22 {
+			t.Errorf("a scan hit that isn't from the device: %+v", e)
+		}
+	}
+
+	// ssh asks this program for the answers that a person would type.
+	dir := t.TempDir()
+	write(t, dir, "answer", "#!/bin/sh\ncase \"$1\" in *continue*) echo yes ;; *) echo made-up ;; esac\n")
+	mustShell(t, dir, "chmod +x answer && ssh-keygen -q -t ed25519 -N '' -f key")
+	logIn := func(command string) (methods []string) {
+		h.forget()
+		command = onDevice + "env SSH_ASKPASS=" + dir + "/answer SSH_ASKPASS_REQUIRE=force " + strings.Replace(command, "ssh ", "ssh -i "+dir+"/key -o UserKnownHostsFile="+dir+"/hosts ", 1)
+		if out, err := shell(t, dir, command); err == nil || !strings.Contains(out, "Permission denied") {
+			t.Errorf("%s: %v\n%s", command, err, out)
+		}
+		for _, e := range hits(t, h, "listener", device) {
+			login, _ := e.Detail["login"].(map[string]any)
+			method, _ := login["method"].(string)
+			methods = append(methods, method)
+		}
+		return slices.Compact(methods)
+	}
+	command := fill(t, example(t, "docs/install.md", login))
+	if got := logIn(command); !slices.Equal(got, []string{"password"}) {
+		t.Errorf("%s: the hits are for %q", command, got)
+	}
+	docsSay(t, "Without that option, `ssh` offers your own public keys first")
+	if got := logIn(strings.Replace(command, "-o PubkeyAuthentication=no ", "", 1)); len(got) == 0 || got[0] != "publickey" {
+		t.Errorf("without the option, the hits are for %q", got)
+	}
+
+	h.forget()
+	mustShell(t, "", onDevice+"bash -c 'echo public > /dev/udp/"+address+"/161'")
+	waitForHit(t, h, "fake-db-01", 161)
+}
+
+// TestDocsReleased runs the commands that only work on what's released, so it runs after a release.
+func TestDocsReleased(t *testing.T) {
+	const image = "ghcr.io/busybody-dev/agent:latest"
+	command := example(t, "README.md", verify)
+	mustShell(t, "", command)
+	docsSay(t, "`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs")
+	if out := mustShell(t, "", strings.Replace(command, verify, "cosign verify-attestation --type spdxjson ", 1)); !strings.Contains(out, "payload") {
+		t.Errorf("there are no SBOMs:\n%s", out)
+	}
+	mustShell(t, "", docsSay(t, "docker pull ghcr.io/busybody-dev/agent:latest"))
+
+	dir := t.TempDir()
+	write(t, dir, "compose.yaml", strings.Replace(example(t, "docs/install.md", compose), "<the address of this machine>", address, 1))
+	write(t, dir, ".env", "BUSYBODY_TOKEN="+token+"\n")
+	mustShell(t, dir, docsSay(t, "docker compose pull"))
+	if out := mustShell(t, dir, docsSay(t, "helm show values oci://ghcr.io/busybody-dev/charts/agent")); !strings.Contains(out, "decoys:") {
+		t.Errorf("the chart's values are:\n%s", out)
+	}
+	docsSay(t, "To choose one, add `--version`.")
+	version := os.Getenv("VERSION")
+	if out := mustShell(t, "", "helm show chart oci://ghcr.io/busybody-dev/charts/agent --version "+version); !strings.Contains(out, "\nversion: "+version) {
+		t.Errorf("version %s of the chart is:\n%s", version, out)
+	}
 }
 
 func TestDocsConfiguration(t *testing.T) {

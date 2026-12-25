@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -75,6 +76,8 @@ type hub struct {
 	url  string
 	cert string // The file with its certificate.
 
+	certificate tls.Certificate
+
 	mu     sync.Mutex
 	events []event
 }
@@ -86,12 +89,13 @@ func newHub(t *testing.T, ip string) *hub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP(ip)}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP(ip)},
+		DNSNames: []string{proxiedHub}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &hub{cert: filepath.Join(t.TempDir(), "hub.crt")}
+	h := &hub{cert: filepath.Join(t.TempDir(), "hub.crt"), certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}}
 	// The agent isn't root in its container, so everyone must be able to read the file.
 	if err := os.WriteFile(h.cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
 		t.Fatal(err)
@@ -103,7 +107,7 @@ func newHub(t *testing.T, ip string) *hub {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.receive(t, w, r) }))
 	_ = server.Listener.Close()
 	server.Listener = listener
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{h.certificate}}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	h.url = "https://" + listener.Addr().String()
@@ -153,6 +157,11 @@ func (h *hub) receive(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	default:
 		t.Errorf("wrong token")
 	}
+}
+
+// address is where the hub listens.
+func (h *hub) address() string {
+	return strings.TrimPrefix(h.url, "https://")
 }
 
 // forget removes everything that arrived until now.
