@@ -311,6 +311,10 @@ func FuzzRequest(f *testing.F) {
 			// Go ignores chunks in HTTP/1.0. The decoy reads them, to record as much as it can.
 			return
 		}
+		if bytes.Contains(data, []byte(" :")) || bytes.Contains(data, []byte("\t:")) {
+			// Go ignores a header with a space before the colon. The decoy reads it, for the same reason.
+			return
+		}
 		user, password, ok := request.BasicAuth()
 		continued := bytes.Contains(data, []byte("\n ")) || bytes.Contains(data, []byte("\n\t")) // Go joins these.
 		if !continued && (ok != (found != nil) || ok && (string(found.User) != user || string(found.Password) != password)) {
