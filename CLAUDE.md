@@ -146,7 +146,8 @@ Its values have the same names as the agent's settings, so a new setting is adde
   breaking changes and security fixes in the release notes.
 - Pull requests from forks also stop after stage 3, and never get credentials.
 - `main` accepts only changes that have already passed the pipeline.
-- Only the pipeline publishes, and a released version is never overwritten.
+- Only the pipeline publishes, and a released version is never overwritten. The repo has immutable releases on, so
+  GitHub refuses to move the tag of one.
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
   caught it, and let the pipeline release a newer version.
 - Pinned base images update themselves, and so does any library with a known vulnerability: a scheduled workflow

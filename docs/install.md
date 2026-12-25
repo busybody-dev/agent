@@ -110,6 +110,10 @@ of the installation, here `fake-db-01`, is also the agent's name, unless you set
   `address` to the address that people outside see.
 - **`existingSecret`** keeps the token out of the file. Set it to the name of a secret that has the token in the key
   `token`, and leave out `token`.
+- **`image.tag`** chooses the image. The default is the chart's own version. To make sure that you always get the same
+  image, add its digest: `<version>@sha256:<digest>`. The [release
+  notes](https://github.com/busybody-dev/agent/releases) have the digest of each version's image. The chart then stays
+  on that image, so change it with every update.
 - **`env`** adds other variables, such as `HTTPS_PROXY` to go [through a proxy](configuration.md#behind-a-proxy).
 
 `helm show values oci://ghcr.io/busybody-dev/charts/agent` lists everything you can set. A wrong or unknown name stops
