@@ -5,7 +5,7 @@ set -euo pipefail
 
 if [ -n "${1:-}" ]; then
   # Only the notes, without the dates above them.
-  notes=$(git diff --unified=0 "$1" HEAD -- CHANGELOG.md | sed -n '/^+++ /d; /^+## /d; s/^+//p')
+  notes=$(git diff --unified=0 "$1" HEAD -- CHANGELOG.md | sed -n '/^+++ /d; /^+## /d; s/^+//p' | sed '/./,$!d')
 else
   notes=$(sed -n '/^## /,$p' CHANGELOG.md)
 fi

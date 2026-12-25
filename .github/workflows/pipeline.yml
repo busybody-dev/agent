@@ -57,6 +57,9 @@ jobs:
     name: Test (CodeQL)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: read # CodeQL asks GitHub which version of itself to use.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,7 +133,7 @@ jobs:
       - name: Load the image
         run: docker load --input image.tar
       - name: End-to-end tests
-        run: go test -tags e2e -count=1 -v ./test/e2e
+        run: go test -tags e2e -count=1 -timeout 4m -v ./test/e2e
         env:
           CGO_ENABLED: "0"
           IMAGE: agent:tested

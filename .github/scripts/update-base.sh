@@ -4,23 +4,26 @@
 # commit.
 set -euo pipefail
 
-old=$(sed -n 's/^FROM \(golang:.*\) AS build$/\1/p' Dockerfile)
-version=$(curl --fail --silent --show-error --retry 3 'https://go.dev/dl/?mode=json' | jq -er '.[0].version | ltrimstr("go")')
-tag=golang:$version-trixie
-# The digest is empty for a few hours after a Go release, until its image is there.
-digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}') || {
-  echo "There is no $tag yet. The next run tries again."
-  exit 0
+old=$(sed -n 's/^FROM \(golang:.*\) AS build$/\1/p' Dockerfile | grep .) || {
+  echo "The Dockerfile has no line that starts with FROM golang: and ends with AS build."
+  exit 1
 }
-new=$tag@$digest
+version=$(curl --fail --silent --show-error --retry 3 'https://go.dev/dl/?mode=json' | jq -er '.[0].version | ltrimstr("go")')
+# This fails in the first hours after a Go release, until its image is there. The next run tries again.
+digest=$(docker buildx imagetools inspect "golang:$version-trixie" --format '{{.Manifest.Digest}}')
+new=golang:$version-trixie@$digest
 
 certificates() { docker run --rm "$1" sha256sum /etc/ssl/certs/ca-certificates.crt; }
 notes=()
 if [ "${old%%-*}" != "${new%%-*}" ]; then
   notes+=("- The agent is now built with Go $version.")
 fi
-if [ "$old" != "$new" ] && [ "$(certificates "$old")" != "$(certificates "$new")" ]; then
-  notes+=("- Updated the list of certificate authorities that the image trusts.")
+if [ "$old" != "$new" ]; then
+  before=$(certificates "$old")
+  after=$(certificates "$new")
+  if [ "$before" != "$after" ]; then
+    notes+=("- Updated the list of certificate authorities that the image trusts.")
+  fi
 fi
 if [ ${#notes[@]} -eq 0 ]; then
   echo "Everything is up to date."

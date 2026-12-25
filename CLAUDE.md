@@ -85,6 +85,7 @@ doesn't touch the others.
   `go test -race ./...` before every commit.
 - **All code has 100% unit test coverage.** No exclusions: if something is hard to test, restructure it
   until it isn't.
+- That includes the scripts in `.github/scripts`: `test/scripts` tests them, and fails if a line of one never ran.
 - **Think through the edge cases before adding code, and test every one.** Coverage only proves a line
   ran, so cover bad input, limits, timeouts, dropped connections, failures and concurrency as well.
   Every bug fix starts with a test that fails without it.
