@@ -22,20 +22,22 @@ import (
 // examples has a part of every example in the docs, to recognise it by.
 var examples = map[string][]string{
 	"README.md":             {runDocker, "cosign verify "}, // cosign can only check a released image. release.sh does.
-	"docs/install.md":       {runDocker, macvlan, compose, secret, manifest, logs},
+	"docs/install.md":       {runDocker, macvlan, compose, helmValues, helmInstall, secret, manifest, logs},
 	"docs/configuration.md": {configFile, variables, probe},
 }
 
 const (
-	runDocker  = "docker run --detach"
-	macvlan    = "--driver macvlan"
-	compose    = "services:"
-	secret     = "kubectl create secret"
-	manifest   = "kind: Deployment"
-	logs       = "docker logs"
-	configFile = "token: ${BUSYBODY_TOKEN}"
-	variables  = "BUSYBODY_TOKEN=<your token>\n"
-	probe      = "livenessProbe:"
+	runDocker   = "docker run --detach"
+	macvlan     = "--driver macvlan"
+	compose     = "services:"
+	helmValues  = "\ndecoys:"
+	helmInstall = "helm upgrade --install"
+	secret      = "kubectl create secret"
+	manifest    = "kind: Deployment"
+	logs        = "docker logs"
+	configFile  = "token: ${BUSYBODY_TOKEN}"
+	variables   = "BUSYBODY_TOKEN=<your token>\n"
+	probe       = "livenessProbe:"
 )
 
 func read(t *testing.T, file string) string {
@@ -287,35 +289,66 @@ patches:
                   - {name: BUSYBODY_HUB, value: "THE-HUB"}
 `
 
+const (
+	cluster = "busybody-e2e"
+	rollout = "kubectl rollout status deployment/fake-db-01 --timeout 90s"
+)
+
 func TestDocsKubernetes(t *testing.T) {
-	const cluster = "busybody-e2e"
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "config"))
 	t.Cleanup(func() { mustShell(t, "", "kind delete cluster --name "+cluster) })
 	mustShell(t, "", "kind create cluster --wait 2m --name "+cluster)
-	mustShell(t, "", "kind load docker-image --name "+cluster+" "+os.Getenv("IMAGE"))
+	// The chart installs the released image, which isn't there yet.
+	released := "ghcr.io/busybody-dev/agent:" + os.Getenv("VERSION")
+	docker(t, "tag", os.Getenv("IMAGE"), released)
+	mustShell(t, "", "kind load docker-image --name "+cluster+" "+os.Getenv("IMAGE")+" "+released)
 	h := newHub(t, gatewayOf(t, "kind"))
-	createSecret := fill(t, example(t, "docs/install.md", secret))
-	file := fill(t, example(t, "docs/install.md", manifest))
-	folder := func(file string) string {
-		dir := t.TempDir()
-		cert, err := os.ReadFile(h.cert)
-		if err != nil {
-			t.Fatal(err)
-		}
-		write(t, dir, "hub.crt", string(cert))
-		write(t, dir, "fake-db-01.yaml", file)
-		write(t, dir, "kustomization.yaml", strings.Replace(kustomization, "THE-HUB", h.url, 1))
-		return dir
-	}
-	dir := folder(file)
-	const rollout = "kubectl rollout status deployment/fake-db-01 --timeout 90s"
-	apply := docsSay(t, "kubectl apply --filename fake-db-01.yaml")
+	t.Run("manifest", func(t *testing.T) { testManifest(t, h) })
+	t.Run("helm", func(t *testing.T) { testHelm(t, h) })
+}
+
+// showWhenFailed shows what's in the cluster if the test fails.
+func showWhenFailed(t *testing.T) {
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := shell(t, "", "kubectl get pods,events --all-namespaces; kubectl describe pods; kubectl logs deployment/fake-db-01")
 			t.Log(out)
 		}
 	})
+}
+
+// touchService connects to a service in the cluster until a decoy answers.
+func touchService(t *testing.T, name string, port string) {
+	t.Helper()
+	ip := mustShell(t, "", "kubectl get service "+name+" --output jsonpath={.spec.clusterIP}")
+	waitFor(t, "the service", func() bool {
+		_, err := shell(t, "", "docker exec "+cluster+"-control-plane timeout 5 bash -c ': </dev/tcp/"+ip+"/"+port+"'")
+		return err == nil
+	})
+}
+
+func hubCertificate(t *testing.T, h *hub) string {
+	t.Helper()
+	cert, err := os.ReadFile(h.cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(cert)
+}
+
+func testManifest(t *testing.T, h *hub) {
+	createSecret := fill(t, example(t, "docs/install.md", secret))
+	file := fill(t, example(t, "docs/install.md", manifest))
+	folder := func(file string) string {
+		dir := t.TempDir()
+		write(t, dir, "hub.crt", hubCertificate(t, h))
+		write(t, dir, "fake-db-01.yaml", file)
+		write(t, dir, "kustomization.yaml", strings.Replace(kustomization, "THE-HUB", h.url, 1))
+		return dir
+	}
+	dir := folder(file)
+	apply := docsSay(t, "kubectl apply --filename fake-db-01.yaml")
+	showWhenFailed(t)
 
 	mustShell(t, dir, createSecret)
 	if out := mustShell(t, dir, apply+" --dry-run=server"); strings.Contains(out, "Warning") {
@@ -324,11 +357,7 @@ func TestDocsKubernetes(t *testing.T) {
 	mustShell(t, dir, "kubectl apply --kustomize . && "+rollout)
 	checkReport(t, h, "fake-db-01", true, sshAndPostgres)
 	mustShell(t, dir, "kubectl exec deployment/fake-db-01 -- busybody-agent healthcheck")
-	ip := mustShell(t, dir, "kubectl get service fake-db-01 --output jsonpath={.spec.clusterIP}")
-	waitFor(t, "the service", func() bool {
-		out, err := shell(t, "", "docker exec "+cluster+"-control-plane timeout 5 bash -c 'head -c 4 </dev/tcp/"+ip+"/22'")
-		return err == nil && out == "SSH-"
-	})
+	touchService(t, "fake-db-01", "22")
 	waitForHit(t, h, "fake-db-01", 22)
 	_, command, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
 	if out := mustShell(t, dir, command); !strings.Contains(out, "Packet mode is on.") {
@@ -354,4 +383,79 @@ func TestDocsKubernetes(t *testing.T) {
 	h.forget()
 	mustShell(t, strict, "kubectl apply --kustomize . && "+rollout)
 	checkReport(t, h, "fake-db-01", false, sshAndPostgres)
+	mustShell(t, "", "kubectl delete deployment fake-db-01 --cascade=foreground")
+}
+
+// testHelm installs the packaged chart, in the way that the docs say.
+func testHelm(t *testing.T, h *hub) {
+	const (
+		chart     = "oci://ghcr.io/busybody-dev/charts/agent"
+		namespace = "decoys"
+	)
+	showWhenFailed(t)
+	file, err := filepath.Abs(os.Getenv("CHART"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	values := fill(t, example(t, "docs/install.md", helmValues))
+	write(t, dir, "fake-db-01.yaml", values)
+	write(t, dir, "hub.crt", hubCertificate(t, h))
+	write(t, dir, "hub.yaml", "hub: "+h.url+"\nenv: [{name: SSL_CERT_FILE, value: /hub/hub.crt}]\n"+
+		"volumes: [{name: hub, configMap: {name: hub}}]\nvolumeMounts: [{name: hub, mountPath: /hub}]\n")
+	install := strings.TrimSpace(example(t, "docs/install.md", helmInstall))
+	if !strings.Contains(install, " "+chart+" ") {
+		t.Fatalf("the docs don't install %s:\n%s", chart, install)
+	}
+	mustShell(t, dir, strings.Replace(docsSay(t, "helm show values "+chart), chart, file, 1))
+	install = strings.Replace(install, chart, file, 1) + " --values hub.yaml --wait --timeout 90s"
+	use := func(namespace string) {
+		h.forget()
+		mustShell(t, dir, "kubectl create namespace "+namespace+" --dry-run=client --output yaml | kubectl apply --filename - && "+
+			"kubectl config set-context --current --namespace "+namespace+" && kubectl create configmap hub --from-file hub.crt")
+	}
+
+	use(namespace)
+	// Kubernetes adds variables for this service to the agent's pod, and they start with BUSYBODY_.
+	mustShell(t, dir, "kubectl create service clusterip busybody-postgres --tcp 80:80")
+	out := mustShell(t, dir, install)
+	if strings.Contains(out, "arning") {
+		t.Errorf("%s:\n%s", install, out)
+	}
+	checkReport(t, h, "fake-db-01", true, sshAndPostgres)
+	touchService(t, "fake-db-01", "22")
+	waitForHit(t, h, "fake-db-01", 22)
+	mustShell(t, dir, "kubectl exec deployment/fake-db-01 -- busybody-agent healthcheck")
+	readLog := regexp.MustCompile(`kubectl logs .*`).FindString(out)
+	if log := mustShell(t, dir, readLog); !strings.Contains(log, "Packet mode is on.") {
+		t.Errorf("%q:\n%s", readLog, log)
+	}
+	_, command, _ := strings.Cut(example(t, "docs/install.md", logs), "\n")
+	mustShell(t, dir, strings.TrimSpace(command)+" "+docsSay(t, "--namespace decoys"))
+
+	docsSay(t, "Run the same command again after changing the file.")
+	h.forget()
+	write(t, dir, "fake-db-01.yaml", values+"  - { type: http, port: 8080 }\nservice: { name: postgres-backup, type: NodePort }\n")
+	mustShell(t, dir, install)
+	waitFor(t, "the new decoy", func() bool {
+		return slices.ContainsFunc(h.from("fake-db-01", "heartbeat"), func(b event) bool { return slices.Contains(b.Decoys, decoy{"http", 8080, "listening", ""}) })
+	})
+	touchService(t, "postgres-backup", "8080")
+	waitForHit(t, h, "fake-db-01", 8080)
+	mustShell(t, dir, "helm uninstall fake-db-01 --cascade foreground --wait")
+	if left := mustShell(t, dir, "kubectl get deployments,services,secrets --output name"); strings.Contains(left, "fake-db-01") {
+		t.Errorf("after uninstalling, this is left:\n%s", left)
+	}
+
+	docsSay(t, "Set it to the name of a secret that has the token in the key\n  `token`, and leave out `token`.")
+	use("strict")
+	mustShell(t, dir, "kubectl label namespace strict pod-security.kubernetes.io/enforce=restricted")
+	mustShell(t, dir, fill(t, example(t, "docs/install.md", secret)))
+	write(t, dir, "fake-db-01.yaml", strings.Replace(values, "token: "+token+"\n", "existingSecret: fake-db-01\nmode: listener\n", 1))
+	if out := mustShell(t, dir, strings.Replace(install, "--namespace "+namespace, "--namespace strict", 1)); strings.Contains(out, "arning") {
+		t.Errorf("in a restricted namespace:\n%s", out)
+	}
+	if b := checkReport(t, h, "fake-db-01", false, sshAndPostgres); b.Mode != "listener" {
+		t.Errorf("mode = %s", b.Mode)
+	}
 }

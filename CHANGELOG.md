@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Added a Helm chart, `oci://ghcr.io/busybody-dev/charts/agent`. Its settings have the same names as in the config
+  file, and it's released and signed together with the image, under the same version. See
+  [install](docs/install.md#kubernetes-with-helm).
 - A variable that starts with `BUSYBODY_` but isn't a setting no longer stops the agent. The log and the heartbeats
   warn about it instead, in case it's a typo. A wrong name in the config file still stops the agent.
 - Added [install instructions](docs/install.md) for Docker, Docker Compose and Kubernetes. Every release now runs

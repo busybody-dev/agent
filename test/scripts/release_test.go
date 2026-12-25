@@ -58,14 +58,18 @@ func TestReleaseNotes(t *testing.T) {
 }
 
 const (
-	repo   = "ghcr.io/busybody-dev/agent"
-	digest = "sha256:0123"
+	repo        = "ghcr.io/busybody-dev/agent"
+	digest      = "sha256:0123"
+	charts      = "ghcr.io/busybody-dev/charts"
+	signedChart = charts + "/agent@sha256:4567"
 )
 
 // images is what the pipeline releases: one image for each kind of processor.
 var images = []string{"agent:amd64", "agent:arm64"}
 
-func release(version string) []string { return append([]string{version}, images...) }
+func release(version string) []string {
+	return append([]string{version, "agent-" + version + ".tgz"}, images...)
+}
 
 // releasable returns a place where last is the last release.
 func releasable(t *testing.T, last string) *place {
@@ -74,9 +78,9 @@ func releasable(t *testing.T, last string) *place {
 	p.env = append(p.env, "GITHUB_REPOSITORY=busybody-dev/agent", "GITHUB_SHA=abc")
 	p.fake(map[string]string{
 		"gh": `case "$*" in "release list"*) echo "` + last + `";; "release create"*) cp notes.md "$PLACE/published";; esac`,
-		"docker": `case "$*" in *imagetools\ inspect*) echo ` + digest + `;;
+		"docker": `case "$*" in *imagetools\ inspect\ ` + charts + `*) echo sha256:4567;; *imagetools\ inspect*) echo ` + digest + `;;
 *inspect*:amd64*) echo other@sha256:9; echo ` + repo + `@sha256:a;; *inspect*:arm64*) echo ` + repo + `@sha256:b;; esac`,
-		"cosign": "", "syft": "",
+		"cosign": "", "syft": "", "helm": "",
 	})
 	return p
 }
@@ -102,6 +106,10 @@ func releaseCalls(version string) []string {
 		"cosign attest --yes --type spdxjson --predicate sbom-arm64.json " + signed,
 		"cosign verify" + identity + signed,
 		"cosign verify-attestation" + identity + "--type spdxjson " + signed,
+		"helm push agent-" + version + ".tgz oci://" + charts,
+		"docker buildx imagetools inspect " + charts + "/agent:" + version + " --format {{.Manifest.Digest}}",
+		"cosign sign --yes " + signedChart,
+		"cosign verify" + identity + signedChart,
 		"docker buildx imagetools create --tag " + repo + ":latest " + signed,
 		"gh release create " + version + " --target abc --title " + version + " --notes-file notes.md --latest",
 	}
@@ -109,7 +117,8 @@ func releaseCalls(version string) []string {
 
 func TestRelease(t *testing.T) {
 	image := func(version string) string {
-		return "\n\n**Image:** `" + repo + ":" + version + "`\n\n`" + digest + "`\n"
+		return "\n\n**Image:** `" + repo + ":" + version + "`\n\n`" + digest + "`\n" +
+			"\n**Helm chart:** `oci://" + charts + "/agent`, version `" + version + "`\n\n`sha256:4567`\n"
 	}
 	p := releasable(t, "2026.1224.5")
 	p.want(outcome{ok: true}, "release.sh", release("2026.1225.7")...)
@@ -175,4 +184,5 @@ func TestReleaseFails(t *testing.T) {
 	}
 	p.want(outcome{false, "usage"}, "release.sh")
 	p.want(outcome{false, "usage"}, "release.sh", "2026.1225.7")
+	p.want(outcome{false, "usage"}, "release.sh", "2026.1225.7", "agent-2026.1225.7.tgz")
 }

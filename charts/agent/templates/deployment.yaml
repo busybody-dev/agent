@@ -1,0 +1,119 @@
+{{- if not .Values.decoys }}
+{{- fail "The agent needs at least one decoy. For example, set decoys to [{type: ssh, port: 22}]." }}
+{{- end }}
+{{- $decoys := list }}
+{{- range .Values.decoys }}
+{{- $decoys = append $decoys (printf "%s:%v" .type .port) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  replicas: 1 # One agent is one fake host. For another one, install the chart again with another name and token.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "agent.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent.selector" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if or .Values.token .Values.podAnnotations }}
+      annotations:
+        {{- with .Values.token }}
+        checksum/token: {{ sha256sum . | trunc 8 | quote }} # Restarts the agent when the token changes.
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false # The agent never talks to Kubernetes.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        sysctls: # Lets the agent open ports below 1024 without being root.
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: BUSYBODY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | default .Release.Name }}
+                  key: token
+            - name: BUSYBODY_NAME
+              value: {{ .Values.name | default .Release.Name | quote }}
+            - name: BUSYBODY_DECOYS
+              value: {{ join "," $decoys }}
+            {{- with .Values.tags }}
+            - name: BUSYBODY_TAGS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.address }}
+            - name: BUSYBODY_ADDRESS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if ne .Values.mode "auto" }}
+            - name: BUSYBODY_MODE
+              value: {{ .Values.mode }}
+            {{- end }}
+            {{- with .Values.hub }}
+            - name: BUSYBODY_HUB
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              {{- if eq .Values.mode "auto" }}
+              add: [NET_RAW] # For packet mode.
+              {{- end }}
+          livenessProbe:
+            exec:
+              command: [busybody-agent, healthcheck]
+            periodSeconds: 30
+            timeoutSeconds: 10
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.volumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.volumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

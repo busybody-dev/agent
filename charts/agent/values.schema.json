@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "token": { "type": "string" },
+    "existingSecret": { "type": "string" },
+    "name": { "type": "string" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^,]+$" }
+    },
+    "address": { "type": "string" },
+    "mode": { "enum": ["auto", "listener"] },
+    "hub": { "type": "string" },
+    "decoys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "port"],
+        "properties": {
+          "type": { "enum": ["ssh", "tcp", "udp", "http"] },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "annotations": { "type": "object" }
+      }
+    },
+    "env": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+    "volumes": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+    "volumeMounts": { "type": "array", "items": { "type": "object", "required": ["name", "mountPath"] } },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "type": "string" },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+    "podAnnotations": { "type": "object" },
+    "podLabels": { "type": "object" },
+    "resources": { "type": "object" },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "affinity": { "type": "object" }
+  }
+}

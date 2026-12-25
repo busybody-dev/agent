@@ -129,6 +129,9 @@ One pipeline runs on every push and every pull request. Each stage starts only i
 4. **Release:** sign that same image with cosign, attach an SBOM and publish it to
    `ghcr.io/busybody-dev/agent`. Never rebuild between testing and releasing.
 
+The Helm chart in `charts/agent` goes through the same stages, and is released with the image under the same version.
+Its values have the same names as the agent's settings, so a new setting is added to both.
+
 - A push to `main` releases the next version and moves `latest` to it. Every other branch stops after
   stage 3.
 - An image stays inside the pipeline until it has passed every test. One that fails, or that isn't from

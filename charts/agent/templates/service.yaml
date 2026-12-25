@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.service.name | default (.Release.Name | replace "." "-") }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if ne .Values.service.type "ClusterIP" }}
+  externalTrafficPolicy: Local # Otherwise Kubernetes can replace the attacker's address with a node's.
+  {{- end }}
+  selector:
+    {{- include "agent.selector" . | nindent 4 }}
+  ports:
+    {{- range .Values.decoys }}
+    - name: {{ .type }}-{{ .port }}
+      port: {{ .port }}
+      protocol: {{ if eq .type "udp" }}UDP{{ else }}TCP{{ end }}
+    {{- end }}

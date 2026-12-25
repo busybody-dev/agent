@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Publishes the images that passed every test, one for each kind of processor, as one image: whoever pulls it gets
-# the right one. Signs it, attaches the SBOMs, moves "latest" to it and publishes the release notes. It never builds
-# anything.
-# It needs docker (logged in), cosign, syft and gh, and runs only in the pipeline.
-# Usage: release.sh <version> <local image>...
+# the right one. Signs it, attaches the SBOMs, publishes the Helm chart, moves "latest" to the image and publishes the
+# release notes. It never builds anything.
+# It needs docker (logged in), helm, cosign, syft and gh, and runs only in the pipeline.
+# Usage: release.sh <version> <chart file> <local image>...
 # The tag of each local image is its kind of processor, such as agent:arm64.
 set -euo pipefail
 
-version=${1:?usage: release.sh <version> <local image>...}
-: "${2:?usage: release.sh <version> <local image>...}"
-images=("${@:2}")
+usage="usage: release.sh <version> <chart file> <local image>..."
+version=${1:?$usage}
+chart=${2:?$usage}
+: "${3:?$usage}"
+images=("${@:3}")
 repo=ghcr.io/$GITHUB_REPOSITORY
+charts=ghcr.io/${GITHUB_REPOSITORY%/*}/charts
 
 last=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""')
 if [ -n "$last" ]; then
@@ -35,7 +38,8 @@ for image in "${images[@]}"; do
   digests+=("$digest")
 done
 docker buildx imagetools create --tag "$repo:$version" "${digests[@]}"
-digest=$(docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' | grep '^sha256:')
+digest_of() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}' | grep '^sha256:'; }
+digest=$(digest_of "$repo:$version")
 signed=$repo@$digest
 
 cosign sign --yes "$signed"
@@ -48,10 +52,17 @@ identity=(--certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/
 cosign verify "${identity[@]}" "$signed" >/dev/null
 cosign verify-attestation "${identity[@]}" --type spdxjson "$signed" >/dev/null
 
+# The chart installs the image of the same version, so it comes after the image.
+helm push "$chart" "oci://$charts"
+chart_digest=$(digest_of "$charts/agent:$version")
+cosign sign --yes "$charts/agent@$chart_digest"
+cosign verify "${identity[@]}" "$charts/agent@$chart_digest" >/dev/null
+
 docker buildx imagetools create --tag "$repo:latest" "$signed"
 
 {
   .github/scripts/release-notes.sh "$last"
   printf '\n**Image:** `%s:%s`\n\n`%s`\n' "$repo" "$version" "$digest"
+  printf '\n**Helm chart:** `oci://%s/agent`, version `%s`\n\n`%s`\n' "$charts" "$version" "$chart_digest"
 } >notes.md
 gh release create "$version" --target "$GITHUB_SHA" --title "$version" --notes-file notes.md --latest

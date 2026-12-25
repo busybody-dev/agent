@@ -1,0 +1,8 @@
+{{ .Values.name | default .Release.Name }} is a fake host with {{ len .Values.decoys }} {{ if eq (len .Values.decoys) 1 }}decoy{{ else }}decoys{{ end }}. To check that it works, read its log:
+
+  kubectl logs deployment/{{ .Release.Name }} --namespace {{ .Release.Namespace }}
+{{- if eq .Values.mode "auto" }}
+
+If there is no pod, this namespace may refuse the NET_RAW capability, which catches scans. The decoys work
+without it: add "mode: listener" to your values and run the command again.
+{{- end }}

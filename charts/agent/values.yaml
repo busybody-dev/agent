@@ -1,0 +1,50 @@
+# The agent's settings. They have the same names as in its config file, which is explained in
+# https://github.com/busybody-dev/agent/blob/main/docs/configuration.md
+
+# Proves to the hub which agent this is. Copy it from the hub, or use existingSecret.
+token: ""
+# The name of a secret that has the token in the key "token".
+existingSecret: ""
+# What the hub calls this agent. The default is the name of the Helm release.
+name: ""
+# Tags for hub rules to match on, such as [env=prod].
+tags: []
+# The IP address or domain name to show in the hub. The default is the address of the pod.
+address: ""
+# "auto" catches scans too, and adds the NET_RAW capability for that. Namespaces that enforce the "baseline" or
+# "restricted" Pod Security Standard refuse NET_RAW, so use "listener" there.
+mode: auto
+# Where to send hits. The default is the Busybody hub.
+hub: ""
+# The decoys to open. At least one is required. For example:
+#   - { type: ssh, port: 22 }
+#   - { type: tcp, port: 5432 }
+decoys: []
+
+# The service that leads to the decoys.
+service:
+  # The name that attackers see, such as postgres-backup. The default is the name of the Helm release.
+  name: ""
+  # Use NodePort or LoadBalancer to reach the decoys from outside the cluster.
+  type: ClusterIP
+  annotations: {}
+
+# More environment variables, such as HTTPS_PROXY.
+env: []
+# For example, a config map with your organisation's certificate.
+volumes: []
+volumeMounts: []
+
+image:
+  repository: ghcr.io/busybody-dev/agent
+  # The default is the version of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+podAnnotations: {}
+podLabels: {}
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

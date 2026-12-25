@@ -8,7 +8,8 @@ proxy](configuration.md#behind-a-proxy). Every setting is in [configuration](con
 
 - [Docker](#docker)
 - [Docker Compose](#docker-compose)
-- [Kubernetes](#kubernetes)
+- [Kubernetes with Helm](#kubernetes-with-helm)
+- [Kubernetes without Helm](#kubernetes-without-helm)
 - [Check that it works](#check-that-it-works)
 - [Update](#update)
 
@@ -74,7 +75,43 @@ services:
 
 Then start it with `docker compose up --detach`.
 
-## Kubernetes
+## Kubernetes with Helm
+
+Save this as `fake-db-01.yaml`. The agent's settings have the same names as in its [config
+file](configuration.md#settings):
+
+```yaml
+token: <your token>
+decoys:
+  - { type: ssh, port: 22 }
+  - { type: tcp, port: 5432 }
+```
+
+Then install it. This needs Helm 3.8 or newer:
+
+```bash
+helm upgrade --install fake-db-01 oci://ghcr.io/busybody-dev/charts/agent \
+  --namespace decoys --create-namespace --values fake-db-01.yaml
+```
+
+Run the same command again after changing the file. For another fake host, use another name, token and file. The name
+of the installation, here `fake-db-01`, is also the agent's name, unless you set `name`.
+
+- **`mode: listener`** is needed in namespaces that enforce the `baseline` or `restricted` Pod Security Standard,
+  because they refuse the `NET_RAW` capability. The decoys still work, without [packet
+  mode](configuration.md#mode).
+- **`service.name`** is the name that the decoys have inside the cluster, such as `postgres-backup`. Pick one that
+  attackers would like. Scans of the service's other ports don't reach the agent. Scans of the pod's own address do.
+- **`service.type`** set to `LoadBalancer` or `NodePort` makes the decoys reachable from outside the cluster. Also set
+  `address` to the address that people outside see.
+- **`existingSecret`** keeps the token out of the file. Set it to the name of a secret that has the token in the key
+  `token`, and leave out `token`.
+- **`env`** adds other variables, such as `HTTPS_PROXY` to go [through a proxy](configuration.md#behind-a-proxy).
+
+`helm show values oci://ghcr.io/busybody-dev/charts/agent` lists everything you can set. A wrong or unknown name stops
+the installation.
+
+## Kubernetes without Helm
 
 Store the token in a secret:
 
@@ -168,6 +205,8 @@ docker logs fake-db-01
 kubectl logs deployment/fake-db-01
 ```
 
+With Helm, add `--namespace decoys` to the last one.
+
 Then touch a decoy from another machine, for example with `ssh test@<its address>`. The hit appears in the hub
 within a few seconds.
 
@@ -180,7 +219,8 @@ Each release has a version, such as `2026.1225.93045`, and `latest` is the newes
 - **Docker:** run `docker pull ghcr.io/busybody-dev/agent:latest`, remove the container with
   `docker rm --force fake-db-01`, and run it again.
 - **Docker Compose:** run `docker compose pull`, then `docker compose up --detach`.
-- **Kubernetes:** with `latest`, run `kubectl rollout restart deployment/fake-db-01`. With a version, change it in
+- **Helm:** run the same `helm upgrade` command again. It installs the newest version. To choose one, add `--version`.
+- **Kubernetes without Helm:** with `latest`, run `kubectl rollout restart deployment/fake-db-01`. With a version, change it in
   the file and apply it again.
 
 Hits that are still waiting for an unreachable hub are lost when the agent restarts.

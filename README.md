@@ -6,7 +6,8 @@ does, you want to know.
 
 ## Run it
 
-Here is how with Docker. For Docker Compose and Kubernetes, see [install](docs/install.md).
+Here is how with Docker. For Docker Compose, Helm and plain Kubernetes, see
+[install](docs/install.md).
 
 Copy the agent's token from the hub, and choose the decoys:
 
@@ -42,6 +43,9 @@ cosign verify ghcr.io/busybody-dev/agent:latest \
   --certificate-identity https://github.com/busybody-dev/agent/.github/workflows/pipeline.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+The Helm chart is signed in the same way. It's at `ghcr.io/busybody-dev/charts/agent`, and has no `latest`, so use a
+version.
 
 The Go version and the certificate authorities update by themselves: a daily job runs new ones through the
 same tests, and releases them if they pass.

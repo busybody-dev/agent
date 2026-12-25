@@ -138,11 +138,17 @@ jobs:
           done
         env:
           VERSION: ${{ steps.version.outputs.version }}
+      - name: Package the Helm chart
+        run: helm package charts/agent --version "$VERSION" --app-version "$VERSION"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
       # The next stages use these files, so what gets released is exactly what was tested.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
-          path: "*.tar"
+          path: |
+            *.tar
+            agent-*.tgz
           if-no-files-found: error
           retention-days: 1
 
@@ -202,12 +208,13 @@ jobs:
           name: images
       - name: Load the image
         run: docker load --input amd64.tar
-      # Docker, Compose and a small Kubernetes cluster, which GitHub's machines already have the tools for.
+      # Docker, Compose, Helm and a small Kubernetes cluster, which GitHub's machines already have the tools for.
       - name: Run the examples in the docs
         run: go test -tags e2e -count=1 -timeout 8m -run '^TestDocs' -v ./test/e2e
         env:
           CGO_ENABLED: "0"
           IMAGE: agent:amd64
+          CHART: ../../agent-${{ needs.build.outputs.version }}.tgz
           VERSION: ${{ needs.build.outputs.version }}
 
   release:
@@ -238,7 +245,7 @@ jobs:
         run: |
           for file in *.tar; do docker load --input "$file"; done
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          PATH="$(dirname "$SYFT"):$PATH" .github/scripts/release.sh "$VERSION" agent:amd64 agent:arm64
+          PATH="$(dirname "$SYFT"):$PATH" .github/scripts/release.sh "$VERSION" "agent-$VERSION.tgz" agent:amd64 agent:arm64
         env:
           GH_TOKEN: ${{ github.token }}
           SYFT: ${{ steps.syft.outputs.cmd }}

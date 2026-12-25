@@ -1,0 +1,13 @@
+apiVersion: v2
+name: agent
+description: The Busybody honeypot agent. Each installation is one fake host.
+type: application
+# The pipeline sets both to the version of the release, so a chart always installs the agent it was tested with.
+version: 0.0.0
+appVersion: 0.0.0
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/busybody-dev/agent
+sources:
+  - https://github.com/busybody-dev/agent
+annotations:
+  artifacthub.io/license: Apache-2.0
