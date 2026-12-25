@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -145,7 +146,7 @@ func sendThroughAProxy(t *testing.T, start func(http.Handler) *httptest.Server) 
 	c, logged := throughProxy(t, proxy, hub)
 	c.sendHeartbeat(t.Context(), protocol.NewHeartbeat(time.Now()))
 	c.Report(hit("a", 0))
-	if rest, _ := c.deliver(t.Context(), c.queue.take()); len(rest) != 0 {
+	if rest, _ := c.deliver(t.Context(), c.queue.take(math.MaxInt)); len(rest) != 0 {
 		t.Error("the hit wasn't sent")
 	}
 	if len(arrived) != 2 || !strings.Contains(arrived[0], `"address":"127.0.0.1"`) || !strings.Contains(arrived[1], `"id":"a"`) {
@@ -171,7 +172,7 @@ func TestBrokenProxy(t *testing.T) {
 		}
 		c, logged := throughProxy(t, proxy, hub)
 		c.Report(hit("a", 0))
-		rest, wait := c.deliver(t.Context(), c.queue.take())
+		rest, wait := c.deliver(t.Context(), c.queue.take(math.MaxInt))
 		if len(rest) != 1 || wait > 2*time.Second {
 			t.Errorf("%d: %d hits left and a wait of %v, want 1 hit and about a second", status, len(rest), wait)
 		}

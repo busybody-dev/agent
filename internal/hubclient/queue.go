@@ -13,19 +13,23 @@ const (
 type item struct {
 	id   string
 	data []byte
+	// blamed is true once the log says that the hub can't handle this hit.
+	blamed bool
 }
 
 func (i item) size() int { return len(i.data) + itemOverhead }
 
-// queue holds the hits that wait to be sent, oldest first. When it's full, the oldest are dropped. It's safe
-// to use from several goroutines at once.
+// queue holds the hits that wait to be sent, oldest first. Those that the hub couldn't handle are set aside, so
+// that they don't hold up the others. When it's full, the ones set aside are dropped first, and then the oldest.
+// It's safe to use from several goroutines at once.
 type queue struct {
 	// wake gets a value when there may be something to send.
 	wake chan struct{}
 
 	mu      sync.Mutex
 	items   []item
-	size    int
+	aside   []item
+	size    int // Of both.
 	dropped int
 	// full is true from the first hit that had to be dropped until the queue is empty again.
 	full bool
@@ -57,28 +61,45 @@ func (q *queue) putBack(items []item) bool {
 	return q.trim()
 }
 
-// trim drops the oldest hits until the rest fit. The caller holds the lock.
+// setAside keeps hits apart from the others, behind those already there. Like add, it returns true if the queue
+// just became full.
+func (q *queue) setAside(items []item) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.aside = append(q.aside, items...)
+	for _, i := range items {
+		q.size += i.size()
+	}
+	return q.trim()
+}
+
+// trim drops hits until the rest fit. The caller holds the lock.
 func (q *queue) trim() bool {
 	wasFull := q.full
 	for q.size > maxQueue {
-		q.pop()
+		if len(q.aside) > 0 {
+			q.pop(&q.aside)
+		} else {
+			q.pop(&q.items)
+		}
 		q.dropped++
 		q.full = true
 	}
 	return q.full && !wasFull
 }
 
-// pop removes the oldest hit. The caller holds the lock.
-func (q *queue) pop() item {
-	i := q.items[0]
-	q.items[0] = item{} // Otherwise its data stays in memory.
-	q.items = q.items[1:]
+// pop removes the oldest hit of a list. The caller holds the lock.
+func (q *queue) pop(from *[]item) item {
+	i := (*from)[0]
+	(*from)[0] = item{} // Otherwise its data stays in memory.
+	*from = (*from)[1:]
 	q.size -= i.size()
 	return i
 }
 
-// take removes the oldest hits, as many as fit in one request. It returns none if the queue is empty.
-func (q *queue) take() []item {
+// take removes the oldest hits, as many as fit in one request and at most limit. It returns none if there are none,
+// other than those set aside.
+func (q *queue) take(limit int) []item {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var batch []item
@@ -86,13 +107,30 @@ func (q *queue) take() []item {
 	for len(q.items) > 0 {
 		body += len(q.items[0].data) + len(",")
 		// A hit that's too big by itself is sent anyway. The hub then says what's wrong with it.
-		if len(batch) > 0 && body > maxBody {
+		if len(batch) == limit || len(batch) > 0 && body > maxBody {
 			return batch
 		}
-		batch = append(batch, q.pop())
+		batch = append(batch, q.pop(&q.items))
 	}
 	q.full = false
 	return batch
+}
+
+// takeAside removes the hit that was set aside first. It returns none if there are none.
+func (q *queue) takeAside() []item {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.aside) == 0 {
+		return nil
+	}
+	return []item{q.pop(&q.aside)}
+}
+
+// hasAside returns whether any hits are set aside.
+func (q *queue) hasAside() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.aside) > 0
 }
 
 // drop counts hits that are lost for another reason than a full queue.
@@ -106,5 +144,5 @@ func (q *queue) drop(n int) {
 func (q *queue) counts() (waiting, dropped int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return len(q.items), q.dropped
+	return len(q.items) + len(q.aside), q.dropped
 }

@@ -364,6 +364,7 @@ func TestProxy(t *testing.T) {
 		"", " ", "http://proxy.example.com:3128", "http://proxy.example.com:3128/", "https://proxy.example.com",
 		"socks5://192.0.2.1:1080", "socks5h://proxy:1080", "http://[2001:db8::1]:3128", "proxy.example.com:3128",
 		"192.0.2.1:3128", "proxy", "http://user:pass@squid_proxy:3128", "user:pass@proxy:3128",
+		"http://user:2024%23%3F%2F@proxy:3128",
 	} {
 		for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
 			if _, err := Load(path, []string{name + "=" + good}, host); err != nil {
@@ -375,6 +376,9 @@ func TestProxy(t *testing.T) {
 		"ftp://" + secret + ":21", "http//" + secret + ":3128", "http:/" + secret + ":3128", "http://" + secret + ":port",
 		"http://" + secret + ":0", "http://" + secret + ":", "http://" + secret + ":65536", "http://:3128",
 		"http://proxy:3128\n", "http://user:" + secret + "%@proxy:3128", "http://proxy/" + secret, "https://",
+		// Go would connect to port 2024 of a machine called user, and the log would show that part of the password.
+		"http://user:2024#" + secret + "@proxy:3128", "http://user:2024?" + secret + "@proxy:3128",
+		"http://user:2024/" + secret + "@proxy:3128", "user:2024#" + secret + "@proxy:3128", "http://proxy:3128#",
 	} {
 		for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
 			got := problems(t, path, name+"="+bad)
