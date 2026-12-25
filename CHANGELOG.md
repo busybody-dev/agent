@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- [Install](docs/install.md#kubernetes-with-helm) now says how to make the Helm chart always install the same image, by
+  its digest.
+- Once a release is on GitHub, its version can no longer be moved to other code.
 - Fixed: a heartbeat could get lost, or a hit arrive later, when the hub closed a connection just as the agent used it
   again. The log then wrongly said that the hub can't be reached.
 - Fixed: a decoy that couldn't take connections, because the agent had too many open files, still counted as listening.

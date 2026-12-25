@@ -38,7 +38,7 @@ volumeMounts: []
 
 image:
   repository: ghcr.io/busybody-dev/agent
-  # The default is the version of the chart.
+  # The default is the version of the chart. It can have a digest too, such as "<version>@sha256:<digest>".
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
