@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,14 +43,21 @@ func connect(t *testing.T, handler http.HandlerFunc, maxTLS uint16, trust bool) 
 	if trust {
 		trustServer(c, server)
 	}
-	t.Cleanup(c.http.CloseIdleConnections)
+	t.Cleanup(func() { closeConnections(c) })
 	return c, &logged
 }
 
 func trustServer(c *Client, server *httptest.Server) {
 	pool := x509.NewCertPool()
 	pool.AddCert(server.Certificate())
-	c.http.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
+	for _, client := range []*http.Client{c.hitsHTTP, c.heartbeatsHTTP} {
+		client.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
+	}
+}
+
+func closeConnections(c *Client) {
+	c.hitsHTTP.CloseIdleConnections()
+	c.heartbeatsHTTP.CloseIdleConnections()
 }
 
 func TestRequest(t *testing.T) {
@@ -148,16 +156,29 @@ func TestDoesNotFollowRedirects(t *testing.T) {
 
 // Connections are used again, even when the hub answers with text.
 func TestReusesConnections(t *testing.T) {
-	addresses := map[string]bool{}
+	var hits, heartbeats []string
 	c, _ := connect(t, func(w http.ResponseWriter, r *http.Request) {
-		addresses[r.RemoteAddr] = true
+		if body, _ := io.ReadAll(r.Body); bytes.Contains(body, []byte(`"event":"heartbeat"`)) {
+			heartbeats = append(heartbeats, r.RemoteAddr)
+		} else {
+			hits = append(hits, r.RemoteAddr)
+		}
 		_, _ = io.WriteString(w, strings.Repeat("x", 1000))
 	}, tls.VersionTLS13, true)
+	c.promise = func(string, time.Duration) {}
 	for range 3 {
 		c.sendHeartbeat(t.Context(), protocol.NewHeartbeat(time.Now()))
+		c.Report(hit("a", 0))
+		c.deliver(t.Context(), c.queue.take())
 	}
-	if len(addresses) != 1 {
-		t.Errorf("%d connections, want 1", len(addresses))
+	for what, used := range map[string][]string{"hits": hits, "heartbeats": heartbeats} {
+		if len(used) != 3 || len(slices.Compact(used)) != 1 {
+			t.Errorf("the %s used the connections %q, want 3 times the same", what, used)
+		}
+	}
+	// Giving up on a heartbeat can close its connection. That must not cut off a request for hits.
+	if hits[0] == heartbeats[0] {
+		t.Error("hits and heartbeats share a connection")
 	}
 }
 
