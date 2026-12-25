@@ -23,6 +23,9 @@ const (
 	buffer = 4 << 20
 	// loopback is the number of the interface that a machine uses to talk to itself. It's always 1 on Linux.
 	loopback = 1
+	// arrivedOn is where a filter finds the number of the interface that a packet arrived on: SKF_AD_OFF plus
+	// SKF_AD_IFINDEX in linux/filter.h.
+	arrivedOn = 1<<32 - 0x1000 + 8
 )
 
 // Packet is a packet that arrived. Everything in it is hostile.
@@ -91,12 +94,12 @@ func Open(kinds ...Kind) (mode *Mode, err error) {
 
 // open is Open. If loopback is true, it also detects packets from the machine to itself. The agent must not,
 // because it would report its own connection to a hub or proxy on the same machine, and connect again for that.
-func open(loopback bool, listen func(Kind, bool) (*source, error), kinds []Kind) (*Mode, error) {
+func open(loopback bool, listen func(kind Kind, ipv6, loopback bool) (*source, error), kinds []Kind) (*Mode, error) {
 	m := &Mode{}
 	var missing error
 	for _, kind := range kinds {
 		for _, ipv6 := range []bool{false, true} {
-			s, err := listen(kind, ipv6)
+			s, err := listen(kind, ipv6, loopback)
 			switch {
 			case err == nil:
 				s.loopback = loopback
@@ -115,13 +118,13 @@ func open(loopback bool, listen func(Kind, bool) (*source, error), kinds []Kind)
 	return m, nil
 }
 
-func listen(kind Kind, ipv6 bool) (*source, error) {
+func listen(kind Kind, ipv6, loopback bool) (*source, error) {
 	match, address := kind.IPv4, "0.0.0.0"
 	if ipv6 {
 		match, address = kind.IPv6, "::"
 	}
 	config := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
-		return errors.Join(socket.SetBuffer(c, buffer), socket.SetFilter(c, match.filter(ipv6)), socket.RequestInfo(c, ipv6))
+		return errors.Join(socket.SetBuffer(c, buffer), socket.SetFilter(c, match.filter(ipv6, loopback)), socket.RequestInfo(c, ipv6))
 	}}
 	c, err := config.ListenPacket(context.Background(), match.Network, address)
 	if err != nil {
@@ -130,8 +133,18 @@ func listen(kind Kind, ipv6 bool) (*source, error) {
 	return &source{kind: kind, match: match, conn: c.(*net.IPConn), ipv6: ipv6}, nil
 }
 
-// filter returns a program that Linux runs on every packet to find the ones that match.
-func (m Match) filter(ipv6 bool) []syscall.SockFilter {
+// filter returns a program that Linux runs on every packet to find the ones that match. Unless withLoopback is true, it
+// leaves out what the machine sends to itself. Only Linux can always tell: the packet doesn't show it when a firewall
+// changed its source, as Docker's does, and the information that comes with it names another interface.
+func (m Match) filter(ipv6, withLoopback bool) []syscall.SockFilter {
+	var start []syscall.SockFilter
+	if !withLoopback {
+		start = []syscall.SockFilter{
+			{Code: syscall.BPF_LD | syscall.BPF_W | syscall.BPF_ABS, K: arrivedOn},
+			{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, K: loopback, Jf: 1},
+			{Code: syscall.BPF_RET | syscall.BPF_K, K: 0},
+		}
+	}
 	// An IPv6 socket sees the TCP or ICMP header only. An IPv4 socket sees the IP header first, and its length
 	// is in the first byte.
 	load := []syscall.SockFilter{{Code: syscall.BPF_LD | syscall.BPF_B | syscall.BPF_ABS, K: uint32(m.Offset)}}
@@ -141,7 +154,7 @@ func (m Match) filter(ipv6 bool) []syscall.SockFilter {
 			{Code: syscall.BPF_LD | syscall.BPF_B | syscall.BPF_IND, K: uint32(m.Offset)},
 		}
 	}
-	return append(load,
+	return append(append(start, load...),
 		syscall.SockFilter{Code: syscall.BPF_ALU | syscall.BPF_AND | syscall.BPF_K, K: uint32(m.Mask)},
 		syscall.SockFilter{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, K: uint32(m.Value), Jf: 1},
 		syscall.SockFilter{Code: syscall.BPF_RET | syscall.BPF_K, K: maxPacket},
@@ -149,7 +162,7 @@ func (m Match) filter(ipv6 bool) []syscall.SockFilter {
 	)
 }
 
-// matches does the same as the filter. A few packets can arrive before Linux has the filter, and some systems
+// matches checks the same as the filter, except for loopback. A few packets can arrive before Linux has the filter, and some systems
 // that imitate Linux ignore it.
 func (m Match) matches(header []byte) bool {
 	return len(header) > int(m.Offset) && header[m.Offset]&m.Mask == m.Value

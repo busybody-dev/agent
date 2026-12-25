@@ -158,7 +158,7 @@ func TestOpen(t *testing.T) {
 	} {
 		var conns []*fakeConn
 		asked := 0
-		m, err := open(false, func(_ Kind, ipv6 bool) (*source, error) {
+		m, err := open(false, func(_ Kind, ipv6, _ bool) (*source, error) {
 			if ipv6 != (asked%2 == 1) {
 				t.Errorf("%s: attempt %d is for IPv6: %v", name, asked, ipv6)
 			}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -354,6 +355,28 @@ func TestDocsConfiguration(t *testing.T) {
 				t.Errorf("tags = %q", b.Tags)
 			}
 		})
+	}
+}
+
+// An agent that shares a network with the machine sees everyone who connects to it, but not its own connection to the
+// hub. Docker changes the source of that one here, because the hub is at an address in a Docker network.
+func TestDocsSharedNetwork(t *testing.T) {
+	docsSay(t, "Packet mode reports every new TCP connection to the machine, not only those to decoys.")
+	docsSay(t, "It ignores what the machine sends to itself")
+	h := newHub(t, gatewayOf(t, "bridge"))
+	start(t, strings.Fields("--network host --cap-drop ALL --cap-add NET_RAW "+toHub(h)+"--env BUSYBODY_TOKEN="+token+
+		" --env BUSYBODY_NAME=fake-db-01 --env BUSYBODY_DECOYS=tcp:5432 "+os.Getenv("IMAGE"))...)
+	checkReport(t, h, "fake-db-01", true, []decoy{{"tcp", 5432, "listening", ""}})
+	mustShell(t, "", newDevice(t)+"nmap -Pn -sS -p 8080 "+address)
+	scanned := false
+	for _, e := range hits(t, h, "packet", device) {
+		scanned = scanned || e.Source.IP == device && e.Dest.Port == 8080
+		if strings.HasSuffix(h.url, ":"+strconv.Itoa(e.Dest.Port)) {
+			t.Errorf("the agent reported its own connection to the hub: %+v", e)
+		}
+	}
+	if !scanned {
+		t.Error("it didn't report the scan of a port without a decoy")
 	}
 }
 

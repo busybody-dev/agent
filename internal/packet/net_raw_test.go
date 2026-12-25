@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -259,6 +260,14 @@ func TestIgnoresTheMachineItself(t *testing.T) {
 		if _, err := dial(ip, port); err == nil {
 			t.Fatal("the port isn't closed")
 		}
+	}
+	// The source can also be another address than the one it connects to. Docker does that to connections from the machine
+	// to its own address in a Docker network.
+	own := ownAddress(t)
+	ips, ports = append(ips, own), append(ports, closedPort(t, own))
+	from := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}
+	if _, err := from.Dial("tcp", netip.AddrPortFrom(netip.MustParseAddr(own), ports[len(ports)-1]).String()); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("connecting from 127.0.0.1: %v", err)
 	}
 	hits := stop()
 	for i, ip := range ips {
