@@ -24,21 +24,21 @@ if [ -n "$last" ]; then
   fi
 fi
 
-# A digest is the hash of an image. Unlike a tag, it can never point to something else.
+# A digest is the hash of an image. Unlike a tag, it can never point to something else. Each image briefly has the
+# version as its tag, because Docker can't upload without one. In the end, the tag points to all of them together.
 digests=()
 for image in "${images[@]}"; do
-  arch=${image##*:}
-  syft scan "docker:$image" --output "spdx-json=sbom-$arch.json"
-  docker tag "$image" "$repo:$version-$arch"
-  docker push "$repo:$version-$arch"
-  digest=$(docker image inspect "$repo:$version-$arch" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$repo@")
+  syft scan "docker:$image" --output "spdx-json=sbom-${image##*:}.json"
+  docker tag "$image" "$repo:$version"
+  docker push "$repo:$version"
+  digest=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$repo@")
   digests+=("$digest")
 done
 docker buildx imagetools create --tag "$repo:$version" "${digests[@]}"
 digest=$(docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' | grep '^sha256:')
 signed=$repo@$digest
 
-cosign sign --yes --recursive "$signed" # Recursive signs the image for each processor too.
+cosign sign --yes "$signed"
 for image in "${images[@]}"; do
   cosign attest --yes --type spdxjson --predicate "sbom-${image##*:}.json" "$signed"
 done

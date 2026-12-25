@@ -75,7 +75,7 @@ func releasable(t *testing.T, last string) *place {
 	p.fake(map[string]string{
 		"gh": `case "$*" in "release list"*) echo "` + last + `";; "release create"*) cp notes.md "$PLACE/published";; esac`,
 		"docker": `case "$*" in *imagetools\ inspect*) echo ` + digest + `;;
-*inspect*-amd64*) echo other@sha256:9; echo ` + repo + `@sha256:a;; *inspect*-arm64*) echo ` + repo + `@sha256:b;; esac`,
+*inspect*:amd64*) echo other@sha256:9; echo ` + repo + `@sha256:a;; *inspect*:arm64*) echo ` + repo + `@sha256:b;; esac`,
 		"cosign": "", "syft": "",
 	})
 	return p
@@ -88,16 +88,16 @@ func releaseCalls(version string) []string {
 	return []string{
 		`gh release list --limit 1 --json tagName --jq .[0].tagName // ""`,
 		"syft scan docker:agent:amd64 --output spdx-json=sbom-amd64.json",
-		"docker tag agent:amd64 " + repo + ":" + version + "-amd64",
-		"docker push " + repo + ":" + version + "-amd64",
-		"docker image inspect " + repo + ":" + version + "-amd64 --format {{range .RepoDigests}}{{println .}}{{end}}",
+		"docker tag agent:amd64 " + repo + ":" + version,
+		"docker push " + repo + ":" + version,
+		"docker image inspect agent:amd64 --format {{range .RepoDigests}}{{println .}}{{end}}",
 		"syft scan docker:agent:arm64 --output spdx-json=sbom-arm64.json",
-		"docker tag agent:arm64 " + repo + ":" + version + "-arm64",
-		"docker push " + repo + ":" + version + "-arm64",
-		"docker image inspect " + repo + ":" + version + "-arm64 --format {{range .RepoDigests}}{{println .}}{{end}}",
+		"docker tag agent:arm64 " + repo + ":" + version,
+		"docker push " + repo + ":" + version,
+		"docker image inspect agent:arm64 --format {{range .RepoDigests}}{{println .}}{{end}}",
 		"docker buildx imagetools create --tag " + repo + ":" + version + " " + repo + "@sha256:a " + repo + "@sha256:b",
 		"docker buildx imagetools inspect " + repo + ":" + version + " --format {{.Manifest.Digest}}",
-		"cosign sign --yes --recursive " + signed,
+		"cosign sign --yes " + signed,
 		"cosign attest --yes --type spdxjson --predicate sbom-amd64.json " + signed,
 		"cosign attest --yes --type spdxjson --predicate sbom-arm64.json " + signed,
 		"cosign verify" + identity + signed,
