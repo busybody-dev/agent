@@ -30,10 +30,13 @@ func Reason(err error) string {
 	return err.Error()
 }
 
-// TCPEndpoint returns the address and port of one end of a TCP connection. IPv4 addresses are always
-// returned as IPv4, even when they arrive on an IPv6 socket.
+// PlainIP returns an address as a hit shows it. IPv4 is always shown as IPv4, even when it arrives on an
+// IPv6 socket, and the name of the network interface is left out.
+func PlainIP(ip netip.Addr) netip.Addr { return ip.Unmap().WithZone("") }
+
+// TCPEndpoint returns the address and port of one end of a TCP connection.
 func TCPEndpoint(addr net.Addr) (netip.Addr, uint16) {
 	tcp, _ := addr.(*net.TCPAddr)
 	ap := tcp.AddrPort()
-	return ap.Addr().Unmap().WithZone(""), ap.Port()
+	return PlainIP(ap.Addr()), ap.Port()
 }

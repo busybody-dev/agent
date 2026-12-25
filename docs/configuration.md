@@ -66,6 +66,9 @@ A `tcp` decoy never replies, and reports every connection, even one that sends n
 connection after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each `tcp` decoy
 keeps at most 256 connections open at once. Any more are reported, then closed straight away.
 
+A `udp` decoy reports every datagram, even an empty one. The source address of a datagram can be faked, so
+treat it as a claim, not as proof.
+
 Each decoy needs its own port, except that a `udp` decoy can share a port number with another type.
 
 ## Mode

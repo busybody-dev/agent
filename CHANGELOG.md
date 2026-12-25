@@ -2,6 +2,10 @@
 
 What changed, for the people who run the agent. Newest first.
 
+## 2026-12-25
+
+- Added the `udp` decoy. It reports every IPv4 and IPv6 datagram, even an empty one, and never replies.
+
 ## 2026-12-24
 
 - Added the `tcp` decoy. It reports every IPv4 and IPv6 connection, even one that sends nothing, and never

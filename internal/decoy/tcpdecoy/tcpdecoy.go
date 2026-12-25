@@ -21,8 +21,6 @@ const (
 	maxDuration = 60 * time.Second
 	// maxConns is how many connections can be open at once. More are reported, then closed straight away.
 	maxConns = 256
-	// maxRetryDelay is the longest wait after a failure to accept a connection.
-	maxRetryDelay = time.Second
 )
 
 // Decoy is an open TCP port that accepts every connection and never sends anything.
@@ -49,7 +47,7 @@ func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
 	defer open.Wait()
 
 	slots := make(chan struct{}, maxConns)
-	var delay time.Duration
+	var retry decoy.Retry
 	for {
 		conn, err := d.listener.Accept()
 		switch {
@@ -61,11 +59,10 @@ func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
 			return err
 		default:
 			// This passes, for example when the machine is out of file handles. Keep the decoy alive.
-			delay = min(max(2*delay, 5*time.Millisecond), maxRetryDelay)
-			wait(ctx, delay)
+			retry.Wait(ctx)
 			continue
 		}
-		delay = 0
+		retry.Reset()
 
 		c := newConnection(conn, report)
 		select {
@@ -77,13 +74,6 @@ func (d *Decoy) Serve(ctx context.Context, report func(protocol.Hit)) error {
 		default:
 			c.finish()
 		}
-	}
-}
-
-func wait(ctx context.Context, d time.Duration) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(d):
 	}
 }
 
