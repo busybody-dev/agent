@@ -58,6 +58,28 @@ jobs:
           NET_RAW: "yes"
       - name: Check coverage is 100%
         run: .github/scripts/check-coverage.sh without.out with.out
+
+  # Next to the unit tests instead of after them, because it takes 30 seconds for each fuzz test.
+  fuzz:
+    name: Test (fuzzing, ${{ matrix.arch }})
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            machine: ubuntu-24.04
+          - arch: arm64
+            machine: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Fuzz tests
         run: .github/scripts/fuzz.sh 30s
 
@@ -90,7 +112,7 @@ jobs:
 
   build:
     name: Build
-    needs: [test, codeql]
+    needs: [test, fuzz, codeql]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
