@@ -240,9 +240,6 @@ func TestLoadVariableProblems(t *testing.T) {
 		environ []string
 		want    []string
 	}{
-		// The typo is often why something else is wrong.
-		"unknown variables next to a problem": {environ: []string{"BUSYBODY_Z=1", "BUSYBODY_MOD=1", "BUSYBODY_MODE=x"},
-			want: []string{"BUSYBODY_MODE: mode must", "aren't settings, so the agent ignores them: BUSYBODY_MOD, BUSYBODY_Z."}},
 		"empty tag": {environ: []string{"BUSYBODY_TAGS=a,,b"}, want: []string{"BUSYBODY_TAGS, entry 2: there is an empty tag"}},
 		"decoys": {environ: []string{"BUSYBODY_DECOYS=ssh,:22,ssh:22:23,tcp:65536,tcp:-1,tcp:5,http:5,"},
 			want: []string{"entry 1: a decoy's port", "entry 2: a decoy's type", "entry 3: a decoy's port",
@@ -274,10 +271,37 @@ func TestLoadUnreadableFile(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 	})
-	t.Run("a missing file is mentioned only when something is wrong", func(t *testing.T) {
-		wantProblems(t, problems(t, filepath.Join(t.TempDir(), "none.yaml"), environ[0]),
-			"decoys: at least one is required", "there is no config file at FILE")
-	})
+}
+
+// A missing file and unknown variables are fine, but they can be the reason that something else is wrong. So they're
+// mentioned then, without being counted as problems.
+func TestLoadNotes(t *testing.T) {
+	empty, none := write(t, ""), filepath.Join(t.TempDir(), "none.yaml")
+	noFile := "\nNote: There is no config file at " + none + ", so only environment variables were used. That's fine if you didn't add one."
+	const noDecoys = "there is a problem with the settings: decoys: at least one is required"
+	const unknown = "\nNote: These variables start with BUSYBODY_ but aren't settings, so the agent ignores them: BUSYBODY_MOD, BUSYBODY_Z. Check them for typos."
+	for name, tt := range map[string]struct {
+		path    string
+		environ []string
+		notes   string
+	}{
+		"neither":           {empty, nil, ""},
+		"no file":           {none, nil, noFile},
+		"unknown variables": {empty, []string{"BUSYBODY_Z=1", "BUSYBODY_MOD=1"}, unknown},
+		"both":              {none, []string{"BUSYBODY_Z=1", "BUSYBODY_MOD=1"}, unknown + noFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environ := append([]string{"BUSYBODY_TOKEN=x"}, tt.environ...)
+			_, err := Load(tt.path, environ, host)
+			if err == nil {
+				t.Fatal("it accepted settings without a decoy")
+			}
+			if got := err.Error(); !strings.HasPrefix(got, noDecoys) || !strings.HasSuffix(got, tt.notes) ||
+				strings.Count(got, "\n") != strings.Count(tt.notes, "\n") {
+				t.Errorf("got:\n%s\nwant:\n%s ...%s", got, noDecoys, tt.notes)
+			}
+		})
+	}
 }
 
 func TestToken(t *testing.T) {
@@ -415,8 +439,8 @@ func TestErrorMessage(t *testing.T) {
 	if got, want := one.Error(), "there is a problem with the settings: a"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	two := &Error{Problems: []string{"a", "b"}}
-	if got, want := two.Error(), "there are 2 problems with the settings:\n  - a\n  - b"; got != want {
+	two := &Error{Problems: []string{"a", "b"}, Notes: []string{"c", "d"}}
+	if got, want := two.Error(), "there are 2 problems with the settings:\n  - a\n  - b\nNote: c\nNote: d"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

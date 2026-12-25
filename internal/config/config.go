@@ -63,14 +63,22 @@ type Config struct {
 // the token.
 type Error struct {
 	Problems []string
+	// Notes are fine by themselves, but can be the reason for one of the problems.
+	Notes []string
 }
 
 func (e *Error) Error() string {
+	var text string
 	if len(e.Problems) == 1 {
-		return "there is a problem with the settings: " + e.Problems[0]
+		text = "there is a problem with the settings: " + e.Problems[0]
+	} else {
+		text = fmt.Sprintf("there are %d problems with the settings:\n  - %s",
+			len(e.Problems), strings.Join(e.Problems, "\n  - "))
 	}
-	return fmt.Sprintf("there are %d problems with the settings:\n  - %s",
-		len(e.Problems), strings.Join(e.Problems, "\n  - "))
+	for _, note := range e.Notes {
+		text += "\nNote: " + note
+	}
+	return text
 }
 
 // Load reads the settings from the file at path and from environ, which holds "NAME=value" strings as
@@ -95,12 +103,12 @@ func Load(path string, environ []string, hostname func() (string, error)) (Confi
 	cfg := c.check(s, env, hostname)
 	cfg.Warnings = c.warnings
 	if len(c.problems) > 0 {
-		c.problems = append(c.problems, c.warnings...) // A typo can be the reason that something else is missing.
+		notes := c.warnings // A typo can be the reason that something else is missing.
 		if missing {
-			c.problems = append(c.problems, "there is no config file at "+path+
-				", so only environment variables were used")
+			notes = append(notes, "There is no config file at "+path+
+				", so only environment variables were used. That's fine if you didn't add one.")
 		}
-		return Config{}, &Error{Problems: c.problems}
+		return Config{}, &Error{Problems: c.problems, Notes: notes}
 	}
 	return cfg, nil
 }
