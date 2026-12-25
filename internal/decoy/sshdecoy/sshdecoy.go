@@ -33,8 +33,8 @@ func talk(conn net.Conn, hostKeys []ssh.Signer, attempt func(protocol.Login)) {
 		ServerVersion: version,
 		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			attempt(protocol.Login{
-				Method:   protocol.PasswordLogin,
-				User:     []byte(meta.User()),
+				Method: protocol.PasswordLogin,
+				User:   []byte(meta.User()),
 				// Copied, because the library doesn't promise to leave it alone afterwards.
 				Password: append([]byte{}, password...),
 			})
