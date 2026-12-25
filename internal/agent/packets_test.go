@@ -79,7 +79,7 @@ func TestPacketModeInTrouble(t *testing.T) {
 	var logged bytes.Buffer
 	d := &fakeDecoy{dropped: 3}
 	p := &packetMode{log: slog.New(slog.NewTextHandler(&logged, nil)), mode: d}
-	const warning = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: "
+	const warning = "Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: "
 	p.trouble(syscall.ENOMEM)
 	p.trouble(errors.Join(syscall.ENOMEM, syscall.ENOMEM)) // Another source has the same problem.
 	wantPackets(t, p, true, 3, warning+"cannot allocate memory")

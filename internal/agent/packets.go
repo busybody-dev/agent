@@ -74,7 +74,7 @@ func (p *packetMode) trouble(err error) {
 	problem, reason := "", ""
 	if err != nil {
 		reason = decoy.Reason(err)
-		problem = "Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen: " + reason
+		problem = "Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen: " + reason
 	}
 	p.mu.Lock()
 	known := p.problem == problem
@@ -85,7 +85,7 @@ func (p *packetMode) trouble(err error) {
 	case err == nil:
 		p.log.Info("Packet mode can read every packet again.")
 	default:
-		p.log.Error("Packet mode can't read every packet, so some SYN scans and ICMP echo requests aren't seen. It keeps "+
+		p.log.Error("Packet mode can't read every packet, so some SYN, FIN, NULL and Xmas scans, and ICMP echo requests, aren't seen. It keeps "+
 			"trying. Check that the machine has enough memory.", "reason", reason)
 	}
 }
