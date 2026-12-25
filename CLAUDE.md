@@ -132,6 +132,7 @@ One pipeline runs on every push and every pull request. Each stage starts only i
    their signatures and run the end-to-end tests on them. If this fails, fix forward.
 
 The Helm chart in `charts/agent` goes through the same stages, and is released with the image under the same version.
+It installs the image by its digest, which is known from the build on, so releasing must not change it.
 Its values have the same names as the agent's settings, so a new setting is added to both.
 
 - A push to `main` releases the next version and moves `latest` to it. Every other branch stops after
@@ -144,7 +145,8 @@ Its values have the same names as the agent's settings, so a new setting is adde
   breaking changes and security fixes in the release notes.
 - Pull requests from forks also stop after stage 3, and never get credentials.
 - `main` accepts only changes that have already passed the pipeline.
-- Only the pipeline publishes, and a released version is never overwritten.
+- Only the pipeline publishes, and a released version is never overwritten. The repo has immutable releases on, so
+  GitHub refuses to move the tag of one.
 - **Fix forward, don't roll back.** If a bad release gets out, push a fix, with a test that would have
   caught it, and let the pipeline release a newer version.
 - Pinned base images update themselves, and so does any library with a known vulnerability: a scheduled workflow

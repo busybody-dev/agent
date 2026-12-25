@@ -109,6 +109,9 @@ of the installation, here `fake-db-01`, is also the agent's name, unless you set
   `address` to the address that people outside see.
 - **`existingSecret`** keeps the token out of the file. Set it to the name of a secret that has the token in the key
   `token`, and leave out `token`.
+- **`image.repository`** installs a copy of the image from your own registry. Without it, the chart installs exactly the
+  image that it was tested with, by its digest. The digest of a copy can be different, so the chart then uses only the
+  version. To pin your copy too, set `image.tag` to `<version>@sha256:<digest>`.
 - **`env`** adds other variables, such as `HTTPS_PROXY` to go [through a proxy](configuration.md#behind-a-proxy).
 
 `helm show values oci://ghcr.io/busybody-dev/charts/agent` lists everything you can set. A wrong or unknown name stops

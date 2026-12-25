@@ -124,22 +124,31 @@ jobs:
       - name: Set the version
         id: version
         run: echo "version=$(.github/scripts/version.sh)" | tee -a "$GITHUB_OUTPUT"
-      - name: Build an image for each kind of processor
+      # Docker's older way of storing images can't hold one for several kinds of processor.
+      - name: Turn on Docker's newer way of storing images
         run: |
+          settings=$(sudo cat /etc/docker/daemon.json || echo '{}')
+          jq '.features["containerd-snapshotter"] = true' <<<"$settings" | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+      - name: Build the image
+        run: |
+          docker build --platform linux/amd64,linux/arm64 --provenance=false --build-arg "VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --label "org.opencontainers.image.description=The Busybody honeypot agent" \
+            --tag agent .
+          docker save agent --output image.tar
+          # The same for each kind of processor alone, because older versions of Docker can't load the one with both.
           for arch in amd64 arm64; do
-            docker build --platform "linux/$arch" --provenance=false --build-arg "VERSION=$VERSION" \
-              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --label "org.opencontainers.image.version=$VERSION" \
-              --label "org.opencontainers.image.licenses=Apache-2.0" \
-              --label "org.opencontainers.image.description=The Busybody honeypot agent" \
-              --tag "agent:$arch" .
-            docker save "agent:$arch" --output "$arch.tar"
+            docker tag agent "agent:$arch"
+            docker save --platform "linux/$arch" "agent:$arch" --output "$arch.tar"
           done
         env:
           VERSION: ${{ steps.version.outputs.version }}
       - name: Package the Helm chart
-        run: helm package charts/agent --version "$VERSION" --app-version "$VERSION"
+        run: .github/scripts/package-chart.sh "$VERSION" image.tar
         env:
           VERSION: ${{ steps.version.outputs.version }}
       # The next stages use these files, so what gets released is exactly what was tested.
@@ -216,6 +225,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           IMAGE: agent:amd64
+          IMAGE_FILE: ../../image.tar
           CHART: ../../agent-${{ needs.build.outputs.version }}.tgz
           VERSION: ${{ needs.build.outputs.version }}
 
@@ -248,9 +258,9 @@ jobs:
       - name: Release
         id: release
         run: |
-          for file in *.tar; do docker load --input "$file"; done
+          for arch in amd64 arm64; do docker load --input "$arch.tar"; done
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          PATH="$(dirname "$SYFT"):$PATH" .github/scripts/release.sh "$VERSION" "agent-$VERSION.tgz" agent:amd64 agent:arm64
+          PATH="$(dirname "$SYFT"):$PATH" .github/scripts/release.sh "$VERSION" "agent-$VERSION.tgz" image.tar agent:amd64 agent:arm64
         env:
           GH_TOKEN: ${{ github.token }}
           SYFT: ${{ steps.syft.outputs.cmd }}

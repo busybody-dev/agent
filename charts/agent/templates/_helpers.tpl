@@ -8,3 +8,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ include "agent.selector" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
+
+{{/* The digest is only right for the image it was made for. A copy in another registry can have another one. */}}
+{{- define "agent.image" -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- if and .Chart.Annotations.imageDigest (not .Values.image.tag) (eq .Values.image.repository "ghcr.io/busybody-dev/agent") -}}
+@{{ .Chart.Annotations.imageDigest }}
+{{- end }}
+{{- end }}

@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- Security: the Helm chart now installs the image by its digest, which can't be moved to another image like a version's
+  tag can. Nothing changes if you set `image.repository` or `image.tag`.
+- Security: once a release is on GitHub, its version can no longer be moved to other code.
 - Fixed: on a connection too slow to send a full batch of hits within 10 seconds, the agent kept sending the same batch
   and no hit got through any more. After a problem it now starts again with one hit, and sends more as they arrive.
 - Fixed: one hit that the hub answers with a `5xx` error no longer holds up all others. They go first, and the agent

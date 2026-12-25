@@ -11,3 +11,5 @@ sources:
   - https://github.com/busybody-dev/agent
 annotations:
   artifacthub.io/license: Apache-2.0
+  # The hash of that version's image. The pipeline sets this too. A tag can be moved to another image, but this can't.
+  imageDigest: ""

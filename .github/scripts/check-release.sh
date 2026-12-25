@@ -14,10 +14,11 @@ for signed in "$repo:$version" "$chart:$version"; do
   cosign verify --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/pipeline.yml@refs/heads/main" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com "$signed" >/dev/null
 done
-docker pull "$repo:$version"
+digest=$(docker buildx imagetools inspect "$repo:$version" --format '{{.Manifest.Digest}}' | grep '^sha256:')
+docker pull "$repo:$version@$digest"
 installs=$(helm template check "oci://$chart" --version "$version" --set 'token=x,decoys[0].type=ssh,decoys[0].port=22')
-if ! grep --quiet --fixed-strings "image: \"$repo:$version\"" <<<"$installs"; then
-  echo "The chart doesn't install $repo:$version."
+if ! grep --quiet --fixed-strings "image: \"$repo:$version@$digest\"" <<<"$installs"; then
+  echo "The chart doesn't install $repo:$version@$digest."
   exit 1
 fi
 

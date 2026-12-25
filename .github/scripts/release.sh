@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Publishes the images that passed every test, one for each kind of processor, as one image: whoever pulls it gets
-# the right one. Signs it, attaches the SBOMs, publishes the Helm chart, moves "latest" to the image and publishes the
+# Publishes the image that passed every test. It has one for each kind of processor, and whoever pulls it gets the
+# right one. Signs it, attaches the SBOMs, publishes the Helm chart, moves "latest" to the image and publishes the
 # release notes. It never builds anything.
-# It needs docker (logged in), helm, cosign, syft and gh, and runs only in the pipeline.
-# Usage: release.sh <version> <chart file> <local image>...
-# The tag of each local image is its kind of processor, such as agent:arm64.
+# It needs docker (logged in), skopeo, helm, cosign, syft and gh, and runs only in the pipeline.
+# Usage: release.sh <version> <chart file> <image file> <local image>...
+# The local images are the ones in the image file, for the SBOMs. The tag of each is its kind of processor, such as
+# agent:arm64.
 set -euo pipefail
 
-usage="usage: release.sh <version> <chart file> <local image>..."
+usage="usage: release.sh <version> <chart file> <image file> <local image>..."
 version=${1:?$usage}
 chart=${2:?$usage}
-: "${3:?$usage}"
-images=("${@:3}")
+file=${3:?$usage}
+: "${4:?$usage}"
+images=("${@:4}")
 repo=ghcr.io/$GITHUB_REPOSITORY
 charts=ghcr.io/${GITHUB_REPOSITORY%/*}/charts
 
@@ -27,21 +29,21 @@ if [ -n "$last" ]; then
   fi
 fi
 
-# A digest is the hash of an image. Unlike a tag, it can never point to something else. Each image briefly has the
-# version as its tag, because Docker can't upload without one. In the end, the tag points to all of them together.
-digests=()
-for image in "${images[@]}"; do
-  syft scan "docker:$image" --output "spdx-json=sbom-${image##*:}.json"
-  docker tag "$image" "$repo:$version"
-  docker push "$repo:$version"
-  digest=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep "^$repo@")
-  digests+=("$digest")
-done
-docker buildx imagetools create --tag "$repo:$version" "${digests[@]}"
+# The chart was tested with this image, and installs only this one. So the image must keep its digest, which is why this
+# copies the file as it is instead of using "docker push".
+digest=$(helm show chart "$chart" | sed -n 's/^  imageDigest: //p' | grep '^sha256:')
+skopeo copy --all --preserve-digests --retry-times 3 "oci-archive:$file" "docker://$repo:$version"
 digest_of() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}' | grep '^sha256:'; }
-digest=$(digest_of "$repo:$version")
+uploaded=$(digest_of "$repo:$version")
+if [ "$uploaded" != "$digest" ]; then
+  echo "The chart installs $digest, but the image is $uploaded."
+  exit 1
+fi
 signed=$repo@$digest
 
+for image in "${images[@]}"; do
+  syft scan "docker:$image" --output "spdx-json=sbom-${image##*:}.json"
+done
 cosign sign --yes "$signed"
 for image in "${images[@]}"; do
   cosign attest --yes --type spdxjson --predicate "sbom-${image##*:}.json" "$signed"
@@ -52,7 +54,7 @@ identity=(--certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/
 cosign verify "${identity[@]}" "$signed" >/dev/null
 cosign verify-attestation "${identity[@]}" --type spdxjson "$signed" >/dev/null
 
-# The chart installs the image of the same version, so it comes after the image.
+# The chart installs the image, so it comes after the image.
 helm push "$chart" "oci://$charts"
 chart_digest=$(digest_of "$charts/agent:$version")
 cosign sign --yes "$charts/agent@$chart_digest"

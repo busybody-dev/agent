@@ -499,10 +499,10 @@ func TestDocsKubernetes(t *testing.T) {
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "config"))
 	t.Cleanup(func() { mustShell(t, "", "kind delete cluster --name "+cluster) })
 	mustShell(t, "", "kind create cluster --wait 2m --name "+cluster)
-	// The chart installs the released image, which isn't there yet.
-	released := "ghcr.io/busybody-dev/agent:" + os.Getenv("VERSION")
-	docker(t, "tag", os.Getenv("IMAGE"), released)
-	mustShell(t, "", "kind load docker-image --name "+cluster+" "+os.Getenv("IMAGE")+" "+released)
+	mustShell(t, "", "kind load docker-image --name "+cluster+" "+os.Getenv("IMAGE"))
+	// The chart installs the released image, which isn't there yet. So the cluster gets it from here instead.
+	mustShell(t, "", "docker exec "+cluster+"-control-plane bash -euc 'mkdir -p /etc/containerd/certs.d/ghcr.io && "+
+		`echo "server = \"`+newRegistry(t, gatewayOf(t, "kind"))+`\"" >/etc/containerd/certs.d/ghcr.io/hosts.toml'`)
 	h := newHub(t, gatewayOf(t, "kind"))
 	t.Run("manifest", func(t *testing.T) { testManifest(t, h) })
 	t.Run("helm", func(t *testing.T) { testHelm(t, h) })

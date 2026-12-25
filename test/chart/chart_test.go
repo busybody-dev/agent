@@ -371,6 +371,33 @@ func TestRefuses(t *testing.T) {
 	}
 }
 
+// The pipeline puts the digest of the image in the chart, so do the same with a copy.
+func TestImageDigest(t *testing.T) {
+	const digest = "sha256:0123"
+	chart := t.TempDir()
+	if err := os.CopyFS(chart, os.DirFS(folder)); err != nil {
+		t.Fatal(err)
+	}
+	info := strings.Replace(read(t, folder+"/Chart.yaml"), `imageDigest: ""`, "imageDigest: "+digest, 1)
+	if err := os.WriteFile(chart+"/Chart.yaml", []byte(info), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for values, image := range map[string]string{
+		"":                            "ghcr.io/busybody-dev/agent:0.0.0@" + digest,
+		"image: {pullPolicy: Always}": "ghcr.io/busybody-dev/agent:0.0.0@" + digest,
+		// The digest is only right for the default image.
+		"image: {tag: 2026.1225.1}":                              "ghcr.io/busybody-dev/agent:2026.1225.1",
+		"image: {repository: example.com/a}":                     "example.com/a:0.0.0",
+		"image: {repository: example.com/a, tag: '1@sha256:45'}": "example.com/a:1@sha256:45",
+	} {
+		out, err := helm(t, minimal+values, "template", "a", chart)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		want(t, "image with "+values, at(objects(t, out)["Deployment"], container+"image"), image)
+	}
+}
+
 // Helm shows the notes only when it installs, which takes a cluster. So put them in a copy of the chart, as a manifest.
 func TestNotes(t *testing.T) {
 	chart := t.TempDir()
