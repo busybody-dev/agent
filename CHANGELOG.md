@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- The agent now runs: it opens the decoys and reports to the hub until it's stopped. A decoy that can't open
+  its port is reported as failed, and tried again every 30 seconds.
 - The agent can now send hits and heartbeats to the hub. If the hub can't be reached, up to 32 MiB of hits
   wait in memory, and heartbeats say how many were lost.
 - The agent can reach the hub through a proxy. Set the standard `HTTPS_PROXY` and `NO_PROXY` variables.

@@ -135,11 +135,18 @@ func (c *Client) Run(ctx context.Context, heartbeat func() protocol.Heartbeat) {
 	var running sync.WaitGroup
 	defer running.Wait()
 	running.Go(func() { c.sendHeartbeats(ctx, heartbeat) })
-	c.sendHits(ctx)
-	c.flush(ctx)
+
+	// Requests for hits outlive ctx for a while. The hub may already have the hits of a request that's on its
+	// way, so cutting it off and sending them again would make duplicates.
+	requests, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	context.AfterFunc(ctx, func() { time.AfterFunc(flushTime, cancel) })
+	c.sendHits(ctx, requests)
+	c.flush(requests)
 }
 
-func (c *Client) sendHits(ctx context.Context) {
+// sendHits sends hits until ctx is done. Requests that have started then go on until requests is done.
+func (c *Client) sendHits(ctx, requests context.Context) {
 	for {
 		batch := c.queue.take()
 		if len(batch) == 0 {
@@ -150,7 +157,7 @@ func (c *Client) sendHits(ctx context.Context) {
 				continue
 			}
 		}
-		rest, wait := c.deliver(ctx, batch)
+		rest, wait := c.deliver(requests, batch)
 		c.warnIfFull(c.queue.putBack(rest))
 		select {
 		case <-ctx.Done():
@@ -163,8 +170,6 @@ func (c *Client) sendHits(ctx context.Context) {
 // flush makes one last attempt to send what's left. It doesn't wait and try again, because whatever stops the
 // agent won't wait long either.
 func (c *Client) flush(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTime)
-	defer cancel()
 	for wait := time.Duration(0); wait == 0; {
 		batch := c.queue.take()
 		if len(batch) == 0 {

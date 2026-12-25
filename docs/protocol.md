@@ -225,7 +225,7 @@ default.
 | `packet_mode`  | Whether packet mode is on. With `false`, SYN scans and ICMP aren't seen                        |
 | `address`      | Where to find the agent: an IP address or a domain name. See below                    |
 | `tags`         | Tags from the config, for rules to match on                                           |
-| `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`     |
+| `decoys`       | Every configured decoy, `listening` or `failed`. A failed one says why in `error`, and the agent keeps trying to open it |
 | `dropped_hits` | Hits lost since the agent started. See below                                          |
 | `warnings`     | Problems that need someone's attention, in plain language                             |
 

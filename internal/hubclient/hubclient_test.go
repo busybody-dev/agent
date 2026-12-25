@@ -93,6 +93,9 @@ func (f *fakeHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	}
+	if err := r.Context().Err(); err != nil { // The agent didn't wait for the answer.
+		return nil, err
+	}
 	return &http.Response{
 		StatusCode: status,
 		Header:     http.Header{"Retry-After": {retryAfter}},
@@ -599,19 +602,38 @@ func TestStopping(t *testing.T) {
 	}
 }
 
-// Stopping cuts off a request that's on its way, and sends those hits again.
+// The hub may already have the hits of a request that's on its way, so it gets a few seconds to finish.
 func TestStoppingDuringARequest(t *testing.T) {
-	logged := run(t, always(hang), func(t *testing.T, c *Client, hub *fakeHub, stop func()) {
-		c.Report(hit("a", 0))
-		synctest.Wait()
-		hub.set(always(200))
-		stop()
-		if got := ids(hub.sentHits()); !reflect.DeepEqual(got, [][]string{{"a"}, {"a"}}) {
-			t.Errorf("sent %v, want the hit sent again", got)
+	slow := func(request) (int, string) {
+		time.Sleep(3 * time.Second)
+		return 200, ""
+	}
+	for name, tt := range map[string]struct {
+		answer func(request) (int, string)
+		took   time.Duration
+		left   int
+	}{
+		"slow hub":    {slow, 3 * time.Second, 0},
+		"hanging hub": {always(hang), flushTime, 1},
+	} {
+		logged := run(t, tt.answer, func(t *testing.T, c *Client, hub *fakeHub, stop func()) {
+			c.Report(hit("a", 0))
+			synctest.Wait()
+			begin := time.Now()
+			stop()
+			if took := time.Since(begin); took != tt.took {
+				t.Errorf("%s: stopping took %v, want %v", name, took, tt.took)
+			}
+			if waiting, _ := c.queue.counts(); waiting != tt.left {
+				t.Errorf("%s: %d hits left, want %d", name, waiting, tt.left)
+			}
+			if got := ids(hub.sentHits()); tt.left == 0 && !reflect.DeepEqual(got, [][]string{{"a"}}) {
+				t.Errorf("%s: sent %v, want the hit once", name, got)
+			}
+		})
+		if lost := strings.Contains(logged, "hits=1"); lost != (tt.left == 1) || strings.Contains(logged, "can't be reached") {
+			t.Errorf("%s: the log says %s", name, logged)
 		}
-	})
-	if strings.Contains(logged, "ERROR") {
-		t.Errorf("stopping isn't a problem, but the log says: %s", logged)
 	}
 }
 

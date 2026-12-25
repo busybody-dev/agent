@@ -103,3 +103,6 @@ The agent checks its settings when it starts. If anything is wrong, such as a mi
 decoys on one port, it lists every problem and doesn't start. That way a typo can't quietly leave you
 without a decoy. The messages never include your token or your proxy's
 password.
+
+If a decoy can't open its port, for example because another program uses it, the other decoys keep running.
+The log and every heartbeat say which decoy failed and why, and the agent tries again every 30 seconds.
