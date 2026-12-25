@@ -1,5 +1,5 @@
-# Keeps what the agent is built with up to date by itself: the Go version, the certificate authorities in our image, and
-# every Go library with a known vulnerability. It also fails if the released agent has a vulnerability without a fix.
+# Keeps what the agent is built with up to date by itself: the Go version, the certificate authorities in our image, every
+# Go library with a known vulnerability, and the tools that check our code. It also fails if the released agent has a vulnerability without a fix.
 # An update goes through the whole pipeline, and is released only if it passes.
 name: Update
 
@@ -35,7 +35,12 @@ jobs:
           cache: false
       - name: Fix libraries with known vulnerabilities
         run: .github/scripts/update-libraries.sh
+      # If a new version finds a problem, this fails and the old one stays. The other updates still go on.
+      - name: Look for new versions of the tools that check our code
+        id: tools
+        run: .github/scripts/update-tools.sh
       - name: Test and release them
+        if: success() || steps.tools.outcome == 'failure'
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             gh auth setup-git

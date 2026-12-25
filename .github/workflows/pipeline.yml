@@ -44,7 +44,7 @@ jobs:
       - name: Vet
         run: go vet ./... && go vet -tags e2e ./test/e2e
       - name: Staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags e2e ./...
+        run: .github/scripts/staticcheck.sh
       - name: Known vulnerabilities
         run: .github/scripts/check-vulnerabilities.sh
       # NET_RAW tells the tests what to expect, so that they fail instead of testing the wrong thing.

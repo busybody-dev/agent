@@ -82,7 +82,7 @@ doesn't touch the others.
   `internal/decoy/`, and each kind of packet we detect has one under `internal/packet/`.
 - Prefer the standard library. Users audit this code, so justify every new dependency in its pull
   request.
-- Run `gofmt -l .`, `go vet ./...`, staticcheck (the version pinned in the pipeline) and
+- Run `gofmt -l .`, `go vet ./...`, staticcheck (`.github/scripts/staticcheck.sh`) and
   `go test -race ./...` before every commit.
 - **All code has 100% unit test coverage.** No exclusions: if something is hard to test, restructure it
   until it isn't.
@@ -150,6 +150,9 @@ Its values have the same names as the agent's settings, so a new setting is adde
 - Pinned base images update themselves, and so does any library with a known vulnerability: a scheduled workflow
   moves them to the version that's needed, runs the whole pipeline on that, and releases it only if it passes. It fails
   if a vulnerability has no fix yet. It must never need a list of libraries.
+- The same workflow moves the Go tools that check our code to their newest versions. Each has a script of its own in
+  `.github/scripts`. If a new version finds a problem, the old one stays and the workflow fails, without holding up the
+  other updates.
 - Pin third-party actions by commit SHA, and give each job only the permissions it needs.
 
 ## Docs and release notes

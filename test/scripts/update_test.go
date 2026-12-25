@@ -128,15 +128,15 @@ func vulnerable(t *testing.T, report, now string) *place {
 	return p
 }
 
-const (
-	report  = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -json ./..."
-	recheck = "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
-)
+// scan returns the call to govulncheck, with these options.
+func scan(t *testing.T, options string) string {
+	return tool(t, "check-vulnerabilities.sh", "golang.org/x/vuln/cmd/govulncheck") + options + " ./..."
+}
 
 func TestUpdateLibraries(t *testing.T) {
 	const get, list = "go get example.com/", "go list -m -f {{.Version}} example.com/"
 	const note = "- Security: updated the library example.com/"
-	const affected = `*"v1.11.0 ./..."*) echo "GO-2026-9 is bad"; exit 3;;`
+	const affected = `*[0-9]" ./..."*) echo "GO-2026-9 is bad"; exit 3;;`
 	each(t, map[string]struct {
 		report, now string
 		calls       []string
@@ -166,7 +166,7 @@ func TestUpdateLibraries(t *testing.T) {
 	}) {
 		p := vulnerable(t, c.report, c.now)
 		p.want(c.outcome, "update-libraries.sh")
-		equal(t, "calls", p.calls(), slices.Concat([]string{report}, c.calls, []string{recheck}))
+		equal(t, "calls", p.calls(), slices.Concat([]string{scan(t, " -json")}, c.calls, []string{scan(t, "")}))
 		want := changelog
 		if c.notes != "" {
 			today := "## " + time.Now().UTC().Format(time.DateOnly) + "\n\n"
@@ -191,7 +191,7 @@ func TestUpdateLibrariesFails(t *testing.T) {
 	}
 	p := vulnerable(t, "this isn't JSON", "")
 	p.want(outcome{ok: false}, "update-libraries.sh")
-	equal(t, "calls", p.calls(), []string{report})
+	equal(t, "calls", p.calls(), []string{scan(t, " -json")})
 }
 
 func TestAddNotesFails(t *testing.T) {
