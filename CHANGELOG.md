@@ -19,6 +19,15 @@ What changed, for the people who run the agent. Newest first.
   to give up after the first failure.
 - The [protocol](docs/protocol.md) now says that heartbeats ignore `Retry-After`, and how the agent counts pings from more
   than 10000 sources at once.
+- Fixed: on a connection too slow to send a full batch of hits within 10 seconds, the agent kept sending the same batch
+  and no hit got through any more. After a problem it now starts again with one hit, and sends more as they arrive.
+- Fixed: one hit that the hub answers with a `5xx` error no longer holds up all others. They go first, and the agent
+  keeps trying that one.
+- The heartbeats now have a warning when hits have kept failing for a minute and none got through. Before, only the
+  agent's log said so.
+- Security: if the password in `HTTPS_PROXY` had a `#` or `?` in it, the agent could log the part before it. It now
+  doesn't start with such an address, and says how to write it: `#` as `%23` and `?` as `%3F`. If yours has one, change
+  it before you update, and check older logs for it.
 - When the agent stopped, it could sometimes send its last hits twice and log that the hub can't be reached, although
   it could. That's fixed. Hits and heartbeats now each use a connection to the hub of their own.
 - The tests that every release has to pass now catch more mistakes. For example, they check that pausing the agent's

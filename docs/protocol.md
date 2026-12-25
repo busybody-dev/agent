@@ -236,6 +236,9 @@ default.
 or datagrams or packets arrived faster than the agent could read them. In packet mode the number can be too
 high, because Linux may also count packets that the agent wouldn't have reported.
 
+**`warnings`** also says when hits have kept failing for a minute and none got through. The heartbeats may still arrive
+then, so without it the agent would look healthy.
+
 **`address`** is the agent's own IP address, the one it uses to reach the hub or the proxy in between. Behind NAT, such as Docker's default network, that's an internal address, so the `address`
 setting can replace it with any IP or FQDN. The setting changes only this field: `dest` in
 a hit is always what the agent saw.
@@ -259,10 +262,17 @@ The agent looks only at the status code and `Retry-After`, and ignores the body.
 A batch is accepted or refused as a whole. Without `Retry-After`, `429` and `503` are treated as
 temporary problems. All waits are for hits only. [Heartbeats](#heartbeats) don't wait.
 
+After a temporary problem, the agent sends one hit, and then up to twice as many each time a batch arrives. That way
+hits still get through a connection that is too slow for a full batch.
+
+If a single hit gets a temporary `5xx`, the agent sets it aside, because the hit itself may be the reason. The others go
+first, and the agent keeps trying the ones set aside, one at a time and with waits of their own. So one hit that a hub
+can't handle doesn't hold up the rest. To have the agent drop a hit, answer `400` or `422`.
+
 Hits wait in a queue in memory, of at most 32 MiB. When it's full, the oldest are dropped and counted in
-`dropped_hits`. When the agent stops, it tries for up to 5 seconds to send what's left. In that time,
-it tries again about every second after a temporary problem, and gives up if it has to wait longer than the time that's
-left. The rest is lost.
+`dropped_hits`, those set aside first. When the agent stops, it tries for up to 5 seconds to send what's left.
+In that time, it tries again about every second after a temporary problem, and gives up if it has to wait
+longer than the time that's left. The rest is lost.
 
 ## Writing a receiver
 

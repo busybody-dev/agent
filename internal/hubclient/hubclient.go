@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -71,6 +72,14 @@ type Client struct {
 	failures int
 	// lastAddress is this machine's own address in the last heartbeat that had one.
 	lastAddress string
+	// batchSize is the most hits to send at once. After a temporary problem it's 1, because a full batch may be more
+	// than a slow connection can send in time, or may have a hit that the hub can't handle. It then grows again.
+	batchSize int
+	// asideFailures counts the failures since a hit that was set aside last got through, and asideAt is when to try
+	// the next one. They have waits of their own, so that other hits don't have to wait for them.
+	asideFailures int
+	asideAt       time.Time
+	delivery      delivery
 	// promise says that a part works, and will say so again within a certain time.
 	promise func(part string, within time.Duration)
 }
@@ -98,14 +107,15 @@ func newClient(cfg config.Config, version string, log *slog.Logger,
 		log.Info("The agent connects to the hub through a proxy.", "proxy", proxy.Host)
 	}
 	return &Client{
-		token:   cfg.Token,
-		name:    cfg.Name,
-		address: cfg.Address,
-		version: version,
-		log:     log,
-		request: request,
-		proxy:   proxy,
-		queue:   newQueue(),
+		token:     cfg.Token,
+		name:      cfg.Name,
+		address:   cfg.Address,
+		version:   version,
+		log:       log,
+		request:   request,
+		proxy:     proxy,
+		queue:     newQueue(),
+		batchSize: math.MaxInt,
 
 		hits:           state{log: log.With("sending", "hits")},
 		heartbeats:     state{log: log.With("sending", "heartbeats")},
@@ -175,26 +185,56 @@ func (c *Client) Run(ctx context.Context, heartbeat func() protocol.Heartbeat,
 // sendHits sends hits until ctx is done. Requests that have started then go on until requests is done.
 func (c *Client) sendHits(ctx, requests context.Context) {
 	for {
-		batch := c.queue.take()
-		if len(batch) == 0 {
-			c.promise(hitsPart, idleTime)
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.queue.wake:
-			case <-time.After(idleTime):
-			}
-			continue
-		}
+		batch := c.queue.take(c.batchSize)
 		rest, wait := c.deliver(requests, batch)
 		c.warnIfFull(c.queue.putBack(rest))
+		if wait == 0 {
+			wait = c.retryAside(requests)
+		}
+		var wake chan struct{}
+		if wait == 0 && len(batch) == 0 { // There is nothing to do until a new hit, or until it's time to try an old one.
+			wait, wake = idleTime, c.queue.wake
+			if c.queue.hasAside() {
+				wait = min(max(time.Until(c.asideAt), 0), idleTime)
+			}
+		}
 		c.promise(hitsPart, wait)
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
 		case <-time.After(wait):
 		}
 	}
+}
+
+// retryAside tries one of the hits that were set aside, if it's time. It returns how long to wait before sending
+// anything else, which is 0 if only this hit is the problem.
+func (c *Client) retryAside(ctx context.Context) time.Duration {
+	if time.Now().Before(c.asideAt) {
+		return 0
+	}
+	hit := c.queue.takeAside()
+	if len(hit) == 0 {
+		return 0
+	}
+	c.promise(hitsPart, requestTimeout)
+	answer := c.post(ctx, c.hitsHTTP, body(hit))
+	if answer.broken() {
+		c.delivery.failed(answer)
+		if c.hits.problem == "" && !hit[0].blamed {
+			hit[0].blamed = true
+			c.log.Error("The hub can't handle a hit, although it accepts others. The agent keeps trying, and sends the "+
+				"others first.", "hit", hit[0].id, "status", answer.status)
+		}
+		c.warnIfFull(c.queue.setAside(hit))
+		c.asideAt = time.Now().Add(backoff(&c.asideFailures))
+		return 0
+	}
+	c.asideFailures = 0
+	rest, wait := c.handle(ctx, hit, answer)
+	c.warnIfFull(c.queue.setAside(rest))
+	return wait
 }
 
 // flush tries to send what's left, until flushTime is over. It gives up earlier if the hub wants it to wait longer than
@@ -202,7 +242,10 @@ func (c *Client) sendHits(ctx, requests context.Context) {
 func (c *Client) flush(ctx context.Context) {
 	end := time.Now().Add(flushTime)
 	for ctx.Err() == nil {
-		batch := c.queue.take()
+		batch := c.queue.take(c.batchSize)
+		if len(batch) == 0 {
+			batch = c.queue.takeAside()
+		}
 		if len(batch) == 0 {
 			return
 		}
@@ -222,18 +265,29 @@ func (c *Client) flush(ctx context.Context) {
 	}
 }
 
-// deliver sends hits. It returns the ones that still have to be sent, and how long to wait before that.
+// deliver sends hits, if there are any. It returns the ones that still have to be sent, and how long to wait before
+// that.
 func (c *Client) deliver(ctx context.Context, batch []item) (rest []item, wait time.Duration) {
+	if len(batch) == 0 {
+		return nil, 0
+	}
 	c.promise(hitsPart, requestTimeout)
-	answer := c.post(ctx, c.hitsHTTP, body(batch))
+	return c.handle(ctx, batch, c.post(ctx, c.hitsHTTP, body(batch)))
+}
+
+// handle does what the hub's answer to a batch asks for. It returns the same as deliver.
+func (c *Client) handle(ctx context.Context, batch []item, answer answer) (rest []item, wait time.Duration) {
 	switch answer.kind {
 	case accepted:
 		c.hits.ok()
+		c.delivery.ok()
 		c.failures = 0
+		c.batchSize = max(c.batchSize, 2*len(batch))
 		return nil, 0
 	case refused:
 		if len(batch) == 1 {
 			c.queue.drop(1)
+			c.delivery.ok() // It didn't get through, but it doesn't hold up anything either.
 			c.log.Error("The hub refused a hit, so it was dropped.", "hit", batch[0].id, "status", answer.status)
 			return nil, 0
 		}
@@ -249,19 +303,28 @@ func (c *Client) deliver(ctx context.Context, batch []item) (rest []item, wait t
 	case slowDown:
 		wait = answer.retryAfter
 	default:
-		wait = c.backoff()
+		wait = backoff(&c.failures)
+		c.batchSize = 1
 	}
 	if ctx.Err() == nil {
 		c.hits.failed(answer)
+		c.delivery.failed(answer)
+	}
+	if answer.broken() && len(batch) == 1 {
+		// Either the hub has a problem, or this hit is the problem. Nothing tells which, so keep the hit, but let the
+		// others go first.
+		c.warnIfFull(c.queue.setAside(batch))
+		c.asideFailures = max(c.asideFailures, 1) // This was the first.
+		return nil, wait
 	}
 	return batch, wait
 }
 
-// backoff returns the wait after a temporary problem. The random part keeps many agents from coming back at
-// the same moment after an outage.
-func (c *Client) backoff() time.Duration {
-	wait := min(firstRetry<<min(c.failures, 10), maxRetry)
-	c.failures++
+// backoff counts a temporary problem, and returns the wait after it. The random part keeps many agents from coming
+// back at the same moment after an outage.
+func backoff(failures *int) time.Duration {
+	wait := min(firstRetry<<min(*failures, 10), maxRetry)
+	*failures++
 	return min(time.Duration(float64(wait)*(0.8+0.4*rand.Float64())), maxRetry)
 }
 
@@ -303,6 +366,7 @@ func (c *Client) sendHeartbeat(ctx context.Context, h protocol.Heartbeat) {
 	}
 	_, dropped := c.queue.counts()
 	h.DroppedHits += dropped
+	h.Warnings = append(h.Warnings, c.delivery.warnings()...)
 
 	data, err := json.Marshal(h)
 	if err != nil {

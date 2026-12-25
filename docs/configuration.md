@@ -102,7 +102,8 @@ If the agent can only reach the hub through a proxy, set the standard variables.
 settings, so they have no `BUSYBODY_` in front and don't go in the config file:
 
 - **`HTTPS_PROXY`** is the proxy's address, such as `http://proxy.example.com:3128`. It can start with
-  `http://`, `https://` or `socks5://`, and can contain a username and password.
+  `http://`, `https://` or `socks5://`, and can contain a username and password. In the
+  password, write `#` as `%23`, `?` as `%3F` and `/` as `%2F`.
 - **`NO_PROXY`** lists the addresses to connect to directly, separated by commas.
 
 The connection to the hub stays encrypted all the way, so the proxy can't read the token or the hits. The

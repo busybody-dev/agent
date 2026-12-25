@@ -65,6 +65,7 @@ var limits = map[string][]sentence{
 	"hubclient.maxRetryAfter": {{protocolDoc, "Waits as long as `Retry-After` says, up to [minutes] |"}},
 	"hubclient.flushTime":     {{protocolDoc, "When the agent stops, it tries for up to [seconds] to send what's left."}},
 	"hubclient.maxQueue":      {{protocolDoc, "Hits wait in a queue in memory, of at most [MiB]."}},
+	"hubclient.warnAfter":     {{protocolDoc, "when hits have kept failing for a [minutes] and none got through."}},
 }
 
 type sentence struct{ doc, text string }

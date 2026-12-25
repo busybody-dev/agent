@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"reflect"
@@ -279,7 +280,7 @@ func TestBodyLimit(t *testing.T) {
 	answer := func(request) (int, string) {
 		if first { // Let them all pile up.
 			first = false
-			return 500, ""
+			return 429, "1"
 		}
 		return 200, ""
 	}
@@ -313,7 +314,7 @@ func TestBodyLimitWithSmallHits(t *testing.T) {
 	for range maxBody / len(data) {
 		q.add(item{data: []byte(data)})
 	}
-	if n := len(body(q.take())); n > maxBody || n < maxBody-2*len(data) {
+	if n := len(body(q.take(math.MaxInt))); n > maxBody || n < maxBody-2*len(data) {
 		t.Errorf("the body has %d bytes, want nearly %d and not more", n, maxBody)
 	}
 }
@@ -370,8 +371,8 @@ func TestTemporaryProblems(t *testing.T) {
 func TestWaitsVary(t *testing.T) {
 	seen := map[time.Duration]bool{}
 	for range 20 {
-		c := fakeClient(t, io.Discard)
-		seen[c.backoff()] = true
+		failures := 0
+		seen[backoff(&failures)] = true
 	}
 	if len(seen) < 2 {
 		t.Error("every agent would come back at the same moment")
@@ -414,9 +415,9 @@ func TestRetryAfter(t *testing.T) {
 	}
 }
 
-// pileUp reports hits while the hub is down, so that they're sent together afterwards.
+// pileUp reports hits while the hub asks for a pause, so that they're sent together a second later.
 func pileUp(c *Client, hub *fakeHub, hits []string, answer func(request) (int, string)) {
-	hub.set(always(500))
+	hub.set(func(request) (int, string) { return 429, "1" })
 	c.Report(hit(hits[0], 0))
 	synctest.Wait()
 	for _, id := range hits[1:] {
@@ -473,9 +474,9 @@ func TestProblemWhileSplitting(t *testing.T) {
 		run(t, answer, func(t *testing.T, c *Client, hub *fakeHub, _ func()) {
 			pileUp(c, hub, []string{"1", "2", "3", "4"}, answer)
 			pass(time.Minute)
-			want := [][]string{{"1"}, {"1", "2", "3", "4"}, {"1", "2"}, {"1", "2", "3", "4"}}
+			want := [][]string{{"1"}, {"1", "2", "3", "4"}, {"1", "2"}, {"1"}, {"2", "3"}, {"4"}}
 			if down == 3 {
-				want = [][]string{{"1"}, {"1", "2", "3", "4"}, {"1", "2"}, {"3", "4"}, {"3", "4"}}
+				want = [][]string{{"1"}, {"1", "2", "3", "4"}, {"1", "2"}, {"3", "4"}, {"3"}, {"4"}}
 			}
 			if got := ids(hub.sentHits()); !reflect.DeepEqual(got, want) {
 				t.Errorf("sent %v, want %v", got, want)
@@ -533,13 +534,13 @@ func TestQueueFillsUpAgain(t *testing.T) {
 	for range 4 {
 		full = append(full, q.add(big))
 	}
-	for len(q.take()) > 0 {
+	for len(q.take(math.MaxInt)) > 0 {
 	}
 	full = append(full, q.add(big), q.putBack([]item{big}))
 	if want := []bool{false, true, false, false, false, true}; !slices.Equal(full, want) {
 		t.Errorf("became full: %v, want %v", full, want)
 	}
-	for len(q.take()) > 0 {
+	for len(q.take(math.MaxInt)) > 0 {
 	}
 	if q.size != 0 || len(q.items) != 0 {
 		t.Errorf("an empty queue has %d hits and %d bytes", len(q.items), q.size)
@@ -551,7 +552,7 @@ func TestQueueFreesMemory(t *testing.T) {
 	q := newQueue()
 	q.add(item{data: make([]byte, 10)})
 	slots := q.items
-	q.take()
+	q.take(math.MaxInt)
 	if slots[0].data != nil {
 		t.Error("the queue still holds a hit that was taken")
 	}
@@ -567,7 +568,7 @@ func TestPutBackKeepsOrder(t *testing.T) {
 		t.Error("putting hits back changed the others")
 	}
 	var got []string
-	for _, i := range q.take() {
+	for _, i := range q.take(math.MaxInt) {
 		got = append(got, i.id)
 	}
 	if want := []string{"1", "2", "5"}; !slices.Equal(got, want) {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -171,7 +172,7 @@ func TestReusesConnections(t *testing.T) {
 	for range 3 {
 		c.sendHeartbeat(t.Context(), protocol.NewHeartbeat(time.Now()))
 		c.Report(hit("a", 0))
-		c.deliver(t.Context(), c.queue.take())
+		c.deliver(t.Context(), c.queue.take(math.MaxInt))
 	}
 	for what, used := range map[string][]string{"hits": hits, "heartbeats": heartbeats} {
 		if len(used) != 3 || len(slices.Compact(used)) != 1 {
