@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
@@ -169,10 +170,25 @@ func TestReusesConnections(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Repeat("x", 1000))
 	}, tls.VersionTLS13, true)
 	c.promise = func(string, time.Duration) {}
+	// Go makes a connection available again just after the request, so wait for that before using it again.
+	available := make(chan error, 1)
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{PutIdleConn: func(err error) { available <- err }})
+	wait := func() {
+		select {
+		case err := <-available:
+			if err != nil {
+				t.Errorf("a connection can't be used again: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("a connection didn't become available again")
+		}
+	}
 	for range 3 {
-		c.sendHeartbeat(t.Context(), protocol.NewHeartbeat(time.Now()))
+		c.sendHeartbeat(ctx, protocol.NewHeartbeat(time.Now()))
+		wait()
 		c.Report(hit("a", 0))
-		c.deliver(t.Context(), c.queue.take(math.MaxInt))
+		c.deliver(ctx, c.queue.take(math.MaxInt))
+		wait()
 	}
 	for what, used := range map[string][]string{"hits": hits, "heartbeats": heartbeats} {
 		if len(used) != 3 || len(slices.Compact(used)) != 1 {
