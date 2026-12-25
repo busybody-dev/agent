@@ -4,8 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
-- [Install](docs/install.md#check-that-it-works) now says how to test a login and a scan, and why to do it from another
-  machine.
+- [Install](docs/install.md#check-that-it-works) now says how to test a login and a scan, and to do it from another
+  device.
 - When a setting is wrong, the agent no longer counts a missing config file or an unknown `BUSYBODY_` variable as
   another problem. Both are fine by themselves, so it now mentions them in a note.
 - The daily check for updates to what the agent is built with now runs at 11:11 UTC.
