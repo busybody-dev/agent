@@ -38,7 +38,8 @@ A security tool shouldn't be a new way in. You can check all of this in the code
   through your proxy. Nothing else: no telemetry and no update checks.
 - **Only the decoys listen.** There is no management port.
 - **It has next to no privileges.** It isn't root in its image, and works with a read-only filesystem and without any
-  capability. `NET_RAW` is optional, for catching scans.
+  capability. The decoys catch every connection and login attempt that way. Adding `NET_RAW` lets the agent also catch
+  pings, and scans that never open a connection or that touch ports without a decoy.
 - **There is little inside.** The image holds only the agent and a list of public certificate authorities, to check the
   hub's certificate. There is no shell and no package manager.
 - **You can check where it came from.** Every image is [signed](#check-the-image) by the pipeline that tested it, and
