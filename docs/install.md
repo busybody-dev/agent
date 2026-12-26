@@ -208,10 +208,11 @@ spec:
 ## VM
 
 In a VM of its own, the agent has its own address and catches every kind of scan, on every port. Any Linux VM that does
-nothing else works: run the agent there [with Docker](#docker) and [`--network host`](#an-address-of-its-own).
+nothing else works: run the agent there [with Docker](#docker) and [`--network host`](#an-address-of-its-own). We
+recommend Flatcar, because it works on the big clouds and hypervisors, and leaves attackers little to attack.
 
-We recommend [Flatcar](https://www.flatcar.org), a small Linux system that only runs containers. It works on the big
-clouds and hypervisors, leaves attackers little to attack, and updates itself. Save this as `fake-db-01.bu`:
+[Flatcar](https://www.flatcar.org) is a small Linux system that only runs containers, and updates itself. Save this as
+`fake-db-01.bu`:
 
 ```yaml
 variant: flatcar
