@@ -183,23 +183,3 @@ func TestDocsFlatcar(t *testing.T) {
 }
 
 const vmTimeout = 5 * time.Minute
-
-// This only checks that Flatcar's own tool accepts the address of the file, because there's no such storage here.
-func TestDocsFlatcarWithoutToken(t *testing.T) {
-	config := fill(t, example(t, "docs/install.md", flatcar))
-	lines := "inline: |\n          BUSYBODY_TOKEN=" + token + "\n          BUSYBODY_NAME=fake-db-01\n          BUSYBODY_DECOYS=ssh:22,tcp:5432\n"
-	if !strings.Contains(config, lines) {
-		t.Fatalf("the test doesn't know what to replace in:\n%s", config)
-	}
-	docsSay(t, "save the\n  `BUSYBODY_` lines as `agent.env`")
-	docsSay(t, "`gs://` and `https://` work too.")
-	source := strings.Replace(docsSay(t, "source: s3://<your bucket>/agent.env"), "<your bucket>", "example", 1)
-	for _, scheme := range []string{"s3://", "gs://", "https://"} {
-		dir := t.TempDir()
-		write(t, dir, "fake-db-01.bu", strings.Replace(config, lines, strings.Replace(source, "s3://", scheme, 1)+"\n", 1))
-		mustShell(t, dir, example(t, "docs/install.md", butane))
-		if converted := mustShell(t, dir, "cat fake-db-01.ign"); !strings.Contains(converted, scheme+"example/agent.env") || strings.Contains(converted, token) {
-			t.Errorf("wrong settings for %s:\n%s", scheme, converted)
-		}
-	}
-}

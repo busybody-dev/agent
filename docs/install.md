@@ -210,7 +210,8 @@ spec:
 In a VM of its own, the agent has its own address and catches every kind of scan, on every port. Any Linux VM that does
 nothing else works: run the agent there [with Docker](#docker) and [`--network host`](#an-address-of-its-own). We
 recommend Flatcar, because it's available on all major cloud providers and hypervisors, and leaves attackers little to
-attack.
+attack. On AWS, [Bottlerocket](https://bottlerocket.dev) is also a good choice if you already run containers with ECS or
+EKS. The example below is only for Flatcar.
 
 [Flatcar](https://www.flatcar.org) is a small Linux system that only runs containers, and updates itself. Save this as
 `fake-db-01.bu`:
@@ -280,10 +281,8 @@ docs](https://www.flatcar.org/docs/latest/deploy/) say how to do that on each pl
 - **The firewall** of your platform has to let every port through to the VM. The agent can't see a scan that it stops.
 - **`BUSYBODY_ADDRESS`** is only needed if others reach the VM at another address than its own, such as a public address
   in a cloud.
-- **The token** is in the user data, so anyone who can see that on your platform can read it. To keep it out, save the
-  `BUSYBODY_` lines as `agent.env` in private storage that only the VM can read. In the example, replace `inline` and
-  those lines with the file's address, such as `source: s3://<your bucket>/agent.env`. On AWS, the VM's IAM role gives it
-  access. `gs://` and `https://` work too. You can delete the file once the VM has started.
+- **The token** is in the user data, so anyone who can see that on your platform can read it. Most platforms have a way to
+  keep secrets out of it.
 
 ## Sizing
 
