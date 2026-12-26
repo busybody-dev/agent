@@ -194,7 +194,7 @@ jobs:
     name: Test the docs
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,14 +209,20 @@ jobs:
       - name: Load the image
         run: docker load --input amd64.tar
       # Docker, Compose, Helm and a small Kubernetes cluster, which GitHub's machines already have the tools for.
-      - name: Install nmap
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends nmap
+      - name: Install nmap, and QEMU to start a VM
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends nmap qemu-system-x86
+      # The newest one, because that's what people get.
+      - name: Download Flatcar
+        run: >-
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/flatcar.img"
+          https://stable.release.flatcar-linux.net/amd64-usr/current/flatcar_production_qemu_image.img
       - name: Run the examples in the docs
-        run: go test -tags e2e -count=1 -timeout 8m -run '^TestDocs' -skip '^TestDocsReleased$' -v ./test/e2e
+        run: go test -tags e2e -count=1 -timeout 12m -run '^TestDocs' -skip '^TestDocsReleased$' -v ./test/e2e
         env:
           CGO_ENABLED: "0"
           IMAGE: agent:amd64
           CHART: ../../agent-${{ needs.build.outputs.version }}.tgz
+          FLATCAR: ${{ runner.temp }}/flatcar.img
           VERSION: ${{ needs.build.outputs.version }}
 
   release:

@@ -54,7 +54,7 @@ Hits include what was sent to the decoy, such as attempted passwords, because th
 
 ## Run it
 
-Here is how with Docker. For Docker Compose, Helm and plain Kubernetes, see
+Here is how with Docker. For Docker Compose, Helm, plain Kubernetes and a Flatcar VM, see
 [install](docs/install.md).
 
 Copy the agent's token from the hub, and choose the decoys:

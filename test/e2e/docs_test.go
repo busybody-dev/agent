@@ -28,7 +28,7 @@ import (
 // examples has a part of every example in the docs, to recognise it by.
 var examples = map[string][]string{
 	"README.md":             {runDocker, verify},
-	"docs/install.md":       {runDocker, macvlan, compose, helmValues, helmInstall, secret, manifest, logs, login, nmap},
+	"docs/install.md":       {runDocker, macvlan, compose, helmValues, helmInstall, secret, manifest, flatcar, butane, logs, login, nmap},
 	"docs/configuration.md": {configFile, variables, probe},
 }
 
@@ -40,6 +40,8 @@ const (
 	helmInstall = "helm upgrade --install"
 	secret      = "kubectl create secret"
 	manifest    = "kind: Deployment"
+	flatcar     = "variant: flatcar"
+	butane      = "coreos/butane"
 	logs        = "docker logs"
 	configFile  = "token: ${BUSYBODY_TOKEN}"
 	variables   = "BUSYBODY_TOKEN=<your token>\n"

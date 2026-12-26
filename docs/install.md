@@ -10,6 +10,7 @@ proxy](configuration.md#behind-a-proxy). Every setting is in [configuration](con
 - [Docker Compose](#docker-compose)
 - [Kubernetes with Helm](#kubernetes-with-helm)
 - [Kubernetes without Helm](#kubernetes-without-helm)
+- [Flatcar VM](#flatcar-vm)
 - [Sizing](#sizing)
 - [Check that it works](#check-that-it-works)
 - [Update](#update)
@@ -204,6 +205,78 @@ spec:
   Also set `BUSYBODY_ADDRESS` to the address that people outside see.
 - **Don't add probes on the decoy ports,** such as a `tcpSocket` probe. Every one would be reported as a hit.
 
+## Flatcar VM
+
+[Flatcar](https://www.flatcar.org) is a small Linux system that only runs containers, and updates itself. In a VM of its
+own, the agent has its own address and catches every kind of scan, on every port. Save this as `fake-db-01.bu`:
+
+```yaml
+variant: flatcar
+version: 1.0.0
+storage:
+  files:
+    - path: /etc/busybody/agent.env
+      mode: 0600
+      contents:
+        inline: |
+          BUSYBODY_TOKEN=<your token>
+          BUSYBODY_NAME=fake-db-01
+          BUSYBODY_DECOYS=ssh:22,tcp:5432
+    - path: /etc/sysctl.d/busybody.conf # Lets the agent open ports below 1024 without being root.
+      contents:
+        inline: net.ipv4.ip_unprivileged_port_start=0
+systemd:
+  units:
+    - name: sshd.socket # No SSH server, because the decoy uses its port.
+      mask: true
+    - name: getty@.service # No login on the VM's screen. Some platforms wouldn't even ask for a password.
+      mask: true
+    - name: serial-getty@.service # And none on its serial console.
+      mask: true
+    - name: busybody-agent.service
+      enabled: true
+      contents: |
+        [Unit]
+        Requires=docker.service
+        Wants=network-online.target
+        After=docker.service network-online.target
+
+        [Service]
+        TimeoutStartSec=0
+        ExecStartPre=-/usr/bin/timeout 300 /usr/bin/docker pull --quiet ghcr.io/busybody-dev/agent:latest
+        ExecStart=/usr/bin/docker run --rm --network host \
+          --read-only --cap-drop ALL --cap-add NET_RAW \
+          --env-file /etc/busybody/agent.env \
+          ghcr.io/busybody-dev/agent:latest
+        Restart=always
+        RestartSec=5
+        # Shows the log on the screen and the serial console, which leave out anything below "notice".
+        StandardOutput=kmsg
+        SyslogLevel=notice
+
+        [Install]
+        WantedBy=multi-user.target
+```
+
+Flatcar needs it in another format, so convert it:
+
+```bash
+docker run --rm --interactive quay.io/coreos/butane:release --strict \
+  < fake-db-01.bu > fake-db-01.ign
+```
+
+Then create a Flatcar VM, with the content of `fake-db-01.ign` as its user data. [Flatcar's
+docs](https://www.flatcar.org/docs/latest/deploy/) say how to do that on each platform.
+
+- **To change a setting,** change the file, convert it and create the VM again. Flatcar only reads it the first time the
+  VM starts.
+- **To see the log,** open the VM's screen or serial console on your platform. That only shows it: logging in is turned
+  off, there and over SSH.
+- **The firewall** of your platform has to let every port through to the VM. The agent can't see a scan that it stops.
+- **`BUSYBODY_ADDRESS`** is only needed if others reach the VM at another address than its own, such as a public address
+  in a cloud.
+- **The token** is in the user data, so anyone who can see that on your platform can read it.
+
 ## Sizing
 
 The agent is a small, stateless service. You can stop, move or replace it at any time, and it needs very little:
@@ -257,6 +330,8 @@ Each release has a version, such as `2026.1225.93045`, and `latest` is the newes
 - **Docker:** run `docker pull ghcr.io/busybody-dev/agent:latest`, remove the container with
   `docker rm --force fake-db-01`, and run it again.
 - **Docker Compose:** run `docker compose pull`, then `docker compose up --detach`.
+- **Flatcar VM:** restart the VM. It gets the newest version every time it starts, and Flatcar also restarts it after
+  updating itself.
 - **Helm:** run the same `helm upgrade` command again. It installs the newest version. To choose one, add `--version`.
 - **Kubernetes without Helm:** with `latest`, run `kubectl rollout restart deployment/fake-db-01`. With a version, change it in
   the file and apply it again.
