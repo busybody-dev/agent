@@ -1,7 +1,9 @@
 # Ingest protocol
 
-How the Busybody agent reports to a hub. The Busybody hub speaks this protocol, and so can any receiver
-you write: set `hub` and `token` in the agent's [settings](configuration.md), and it sends the same requests to you.
+How the Busybody agent reports to a hub. By default, that's the hosted Busybody hub, and you only set a `token`.
+
+Any receiver that you write can speak this protocol too. To send everything there instead, set `hub` in the agent's
+[settings](configuration.md) to its address, and `token` to one that it accepts. It gets exactly the same requests.
 
 The agent makes outbound HTTPS requests only. A hub never connects to the agent, and nothing in a
 response changes how the agent behaves beyond when it sends next.

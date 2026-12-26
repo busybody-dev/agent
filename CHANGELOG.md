@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-26
 
+- The [protocol](docs/protocol.md) now starts by saying that the agent reports to the hosted Busybody hub by default, so you
+  only set `hub` to send hits somewhere else.
 - The test in [install](docs/install.md#check-that-it-works) is simpler, and now shows that the `ssh` decoy reports both
   the keys and the passwords that someone tries.
 - [Contributing](CONTRIBUTING.md) now says what a change to the agent needs, and how to check yours.
