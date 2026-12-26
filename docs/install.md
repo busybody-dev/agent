@@ -287,7 +287,8 @@ The agent is a small, stateless service. You can stop, move or replace it at any
 - **Disk:** only the image, which is less than 20 MB. The agent never writes to disk, so it needs no volume. Hits that
   are still waiting for the hub are only in memory, so a restart can lose those.
 
-With Helm, set the CPU and memory in `resources`.
+With Helm, set the CPU and memory in `resources`. A Flatcar VM also has to run Flatcar itself: 1 core and 1 GB of memory
+are enough for both.
 
 ## Check that it works
 

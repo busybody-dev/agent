@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,6 +129,7 @@ func TestDocsFlatcar(t *testing.T) {
 	}
 	write(t, dir, "test.ign", ignition(t, h, r, string(fromDocs)))
 
+	docsSay(t, "A Flatcar VM also has to run Flatcar itself: 1 core and 1 GB of memory\nare enough for both.")
 	// Without KVM, this works too, but it takes minutes.
 	t.Cleanup(func() { mustShell(t, dir, "sudo kill $(sudo cat pid)") })
 	mustShell(t, dir, "sudo qemu-system-x86_64 -daemonize -pidfile pid -display none -machine accel=kvm:tcg -cpu max -smp 1 -m 1024"+
@@ -156,15 +159,15 @@ func TestDocsFlatcar(t *testing.T) {
 	touch(t, vm+":22")
 	waitForHit(t, h, "fake-db-01", 22)
 	docsSay(t, "catches every kind of scan, on every port")
-	for _, kind := range []string{"-sS", "-sF", "-sN", "-sX"} {
+	for kind, flags := range map[string]any{"-sS": nil, "-sF": []any{"fin"}, "-sN": []any{}, "-sX": []any{"fin", "psh", "urg"}} {
 		h.forget()
 		scan := strings.NewReplacer("-sS", "-n "+kind, "-p 22 ", "-p 4444 ", "<its address>", vm).Replace(example(t, "docs/install.md", nmap))
 		mustShell(t, "", scan)
-		for _, e := range hits(t, h, "packet", address) {
-			if e.Dest.IP != vm || e.Dest.Port != 4444 {
-				t.Errorf("%s: a hit for something else: %+v", scan, e)
-			}
-		}
+		waitFor(t, "the hit of "+scan, func() bool {
+			return slices.ContainsFunc(hits(t, h, "packet", address), func(e event) bool {
+				return e.Dest.IP == vm && e.Dest.Port == 4444 && reflect.DeepEqual(e.Detail["flags"], flags)
+			})
+		})
 	}
 
 	// A power cut, while the registry has a problem: the agent starts again with the image that it has.
