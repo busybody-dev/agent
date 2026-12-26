@@ -2,6 +2,11 @@
 
 What changed, for the people who run the agent. Newest first.
 
+## 2026-12-26
+
+- The [README](README.md) now says, with the other reasons to trust the agent, that it's open source under the
+  Apache-2.0 license. Nothing changes in how the agent works.
+
 ## 2026-12-25
 
 - The [README](README.md) now starts with what the agent is for, who it's for and why you can trust it in your network.
