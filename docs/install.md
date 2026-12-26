@@ -280,7 +280,10 @@ docs](https://www.flatcar.org/docs/latest/deploy/) say how to do that on each pl
 - **The firewall** of your platform has to let every port through to the VM. The agent can't see a scan that it stops.
 - **`BUSYBODY_ADDRESS`** is only needed if others reach the VM at another address than its own, such as a public address
   in a cloud.
-- **The token** is in the user data, so anyone who can see that on your platform can read it.
+- **The token** is in the user data, so anyone who can see that on your platform can read it. To keep it out, save the
+  `BUSYBODY_` lines as `agent.env` in private storage that only the VM can read. In the example, replace `inline` and
+  those lines with the file's address, such as `source: s3://<your bucket>/agent.env`. On AWS, the VM's IAM role gives it
+  access. `gs://` and `https://` work too. You can delete the file once the VM has started.
 
 ## Sizing
 
