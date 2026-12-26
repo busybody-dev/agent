@@ -4,7 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-26
 
-- [Install](docs/install.md#flatcar-vm) now has an example that runs the agent in a virtual machine of its own, on Flatcar.
+- [Install](docs/install.md#vm) now says how to run the agent in a VM of its own, with an example for Flatcar.
 - The [protocol](docs/protocol.md) now starts by saying that the agent reports to the hosted Busybody hub by default, so you
   only set `hub` to send hits somewhere else.
 - The test in [install](docs/install.md#check-that-it-works) is simpler, and now shows that the `ssh` decoy reports both
