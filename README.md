@@ -4,9 +4,51 @@
 [![Version](https://img.shields.io/github/v/release/busybody-dev/agent?label=version)](https://github.com/busybody-dev/agent/releases/latest)
 [![License](https://img.shields.io/github/license/busybody-dev/agent)](LICENSE)
 
-The open-source honeypot agent for [Busybody](https://github.com/busybody-dev). It puts decoys in your
-network and reports anything that touches them. Nothing legitimate talks to a decoy, so when something
-does, you want to know.
+**Know when someone is already inside your network.**
+
+Once an attacker gets past the edge, through a phished laptop, a stolen password or a forgotten server, they start
+looking around: scanning for machines, trying logins, opening whatever answers. On a busy network that's easy to miss,
+because it looks a lot like normal traffic.
+
+Busybody puts decoys in their way. A decoy looks like one more server, but nothing legitimate has a reason to talk to
+it. So when something does, you want to know.
+
+This is the open-source honeypot agent for [Busybody](https://github.com/busybody-dev). One agent is one fake host: it
+opens the decoys and reports everything that touches them.
+
+## Who it's for
+
+Security, IT, DevOps and engineering teams who run a company's network, servers or Kubernetes clusters, and have no time
+to watch them all day. You don't need a security team to use it. It's made for the inside of a network, where a single
+touch means something.
+
+- **It never plays along.** It refuses every login and runs nothing, so there is no fake system for an attacker to
+  break out of. If you want to study what attackers do once they're in, you need another kind of honeypot.
+- **It notices the looking, not only the logins.** It can catch port scans and pings too, including stealthy scans that
+  never open a connection, without changing your firewall rules.
+- **You find out when it's not working.** A broken decoy looks exactly like a quiet network. So the agent reports a
+  decoy that can't start, with the reason, and any hits it had to drop. It also sends a heartbeat every
+  minute, and by default the Busybody hub alerts you when three in a row don't arrive.
+- **It isn't tied to our hub.** Set one variable, `BUSYBODY_HUB`, to the address of your own receiver, and everything
+  goes there instead. The [protocol](docs/protocol.md) is public, and the agent works in exactly the same way.
+
+## Why you can trust it in your network
+
+A security tool shouldn't be a new way in. You can check all of this in the code:
+
+- **It only talks to your hub.** Heartbeats and hits leave over outbound HTTPS, to the hub you configure, directly or
+  through your proxy. Nothing else: no telemetry and no update checks.
+- **Only the decoys listen.** There is no management port.
+- **It has next to no privileges.** It isn't root in its image, and works with a read-only filesystem and without any
+  capability. The decoys catch every connection and login attempt that way. Adding `NET_RAW` lets the agent also catch
+  pings, and scans that never open a connection or that touch ports without a decoy.
+- **There is little inside.** The image holds only the agent and a list of public certificate authorities, to check the
+  hub's certificate. There is no shell and no package manager.
+- **You can check where it came from.** Every image is [signed](#check-the-image) by the pipeline that tested it, and
+  comes with a list of everything inside.
+- **It can't be turned on others.** UDP decoys never reply, so nobody can use them to attack someone else.
+
+Hits include what was sent to the decoy, such as attempted passwords, because that's the evidence.
 
 ## Run it
 
@@ -35,11 +77,7 @@ as `2026.1225.93045`. `latest` is always the newest. What changed is in the
 [release notes](https://github.com/busybody-dev/agent/releases). The image works on 64-bit
 Intel, AMD and ARM machines, and Docker picks the right one.
 
-## How the image is built
-
-It holds only the agent and a list of public certificate authorities, to check the hub's certificate. There
-is no shell and no package manager. The agent isn't root in it, and works with a read-only filesystem and without
-any capability. `NET_RAW` is optional, for the scans below.
+## Check the image
 
 Images are signed by the pipeline that tested them. Check one with [cosign](https://docs.sigstore.dev):
 
@@ -73,15 +111,6 @@ Hits go to the Busybody hub, which groups them and sends the alerts. To use your
 point the agent at it. The [protocol](docs/protocol.md) is documented.
 
 Set it up with a config file or environment variables. See [configuration](docs/configuration.md).
-
-## What leaves your network
-
-Heartbeats and hits, over outbound HTTPS, to the hub you configure, directly or through your
-proxy. Nothing else: no telemetry and no update checks.
-
-- **Hits include what was sent to the decoy,** such as attempted passwords, because that's the evidence.
-- **Only the decoys listen.** There is no management port.
-- **UDP decoys never reply,** so nobody can use them to attack someone else.
 
 ## Help and contributing
 

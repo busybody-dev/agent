@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-25
 
+- The [README](README.md) now starts with what the agent is for, who it's for and why you can trust it in your network.
+  Nothing changes in how the agent works.
 - Fixed: with a low limit on open files, many connections at once could keep the agent from sending hits to the hub until
   some of them closed. It now always keeps some files free for itself, and shares the rest among the decoys. If the limit
   is far too low, the log and the heartbeats say so.
