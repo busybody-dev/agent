@@ -34,8 +34,10 @@ touch means something.
 
 ## Why you can trust it in your network
 
-A security tool shouldn't be a new way in. You can check all of this in the code:
+A security tool shouldn't be a new way in, and you don't have to take our word for it:
 
+- **It's open source.** All of the agent's code is here, under the [Apache-2.0 license](LICENSE). You can read it, build
+  it yourself and change it.
 - **It only talks to your hub.** Heartbeats and hits leave over outbound HTTPS, to the hub you configure, directly or
   through your proxy. Nothing else: no telemetry and no update checks.
 - **Only the decoys listen.** There is no management port.
