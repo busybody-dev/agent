@@ -44,7 +44,7 @@ const (
 	configFile  = "token: ${BUSYBODY_TOKEN}"
 	variables   = "BUSYBODY_TOKEN=<your token>\n"
 	probe       = "livenessProbe:"
-	login       = "ssh -o"
+	login       = "ssh test@"
 	nmap        = "sudo nmap"
 	verify      = "cosign verify "
 )
@@ -147,7 +147,7 @@ func fill(t *testing.T, example string) string {
 	t.Helper()
 	const image = "ghcr.io/busybody-dev/agent:latest"
 	filled := strings.NewReplacer("<your token>", token, "<the address of this machine>", address, "<its address>", address,
-		"22:22", "2222:22", "-p 22 ", "-p 2222 ", "ssh -o", "ssh -p 2222 -o", image, os.Getenv("IMAGE")).Replace(example)
+		"22:22", "2222:22", "-p 22 ", "-p 2222 ", "ssh test@", "ssh -p 2222 test@", image, os.Getenv("IMAGE")).Replace(example)
 	if left := regexp.MustCompile(`<[a-z ]+>`).FindString(filled); left != "" {
 		t.Fatalf("the test doesn't know what to put in place of %s", left)
 	}
@@ -328,26 +328,26 @@ func checkFromDevice(t *testing.T, h *hub) {
 	dir := t.TempDir()
 	write(t, dir, "answer", "#!/bin/sh\ncase \"$1\" in *continue*) echo yes ;; *) echo made-up ;; esac\n")
 	mustShell(t, dir, "chmod +x answer && ssh-keygen -q -t ed25519 -N '' -f key")
-	logIn := func(command string) (methods []string) {
+	docsSay(t, "`ssh` offers your public keys first, and asks for a password only once they're refused.")
+	for options, want := range map[string][]string{
+		"-i " + dir + "/key":         {"publickey", "password"},
+		"-o PubkeyAuthentication=no": {"password"}, // Like someone without keys.
+	} {
 		h.forget()
-		command = onDevice + "env SSH_ASKPASS=" + dir + "/answer SSH_ASKPASS_REQUIRE=force " + strings.Replace(command, "ssh ", "ssh -i "+dir+"/key -o UserKnownHostsFile="+dir+"/hosts ", 1)
+		command := onDevice + "env SSH_ASKPASS=" + dir + "/answer SSH_ASKPASS_REQUIRE=force " + strings.Replace(fill(t, example(t, "docs/install.md", login)),
+			"ssh ", "ssh "+options+" -o UserKnownHostsFile="+dir+"/hosts ", 1)
 		if out, err := shell(t, dir, command); err == nil || !strings.Contains(out, "Permission denied") {
 			t.Errorf("%s: %v\n%s", command, err, out)
 		}
-		for _, e := range hits(t, h, "listener", device) {
-			login, _ := e.Detail["login"].(map[string]any)
-			method, _ := login["method"].(string)
-			methods = append(methods, method)
-		}
-		return slices.Compact(methods)
-	}
-	command := fill(t, example(t, "docs/install.md", login))
-	if got := logIn(command); !slices.Equal(got, []string{"password"}) {
-		t.Errorf("%s: the hits are for %q", command, got)
-	}
-	docsSay(t, "Without that option, `ssh` offers your own public keys first")
-	if got := logIn(strings.Replace(command, "-o PubkeyAuthentication=no ", "", 1)); len(got) == 0 || got[0] != "publickey" {
-		t.Errorf("without the option, the hits are for %q", got)
+		waitFor(t, fmt.Sprintf("hits for %q", want), func() bool {
+			var methods []string
+			for _, e := range hits(t, h, "listener", device) {
+				login, _ := e.Detail["login"].(map[string]any)
+				method, _ := login["method"].(string)
+				methods = append(methods, method)
+			}
+			return slices.Equal(slices.Compact(methods), want)
+		})
 	}
 
 	h.forget()

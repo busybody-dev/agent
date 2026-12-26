@@ -228,15 +228,17 @@ kubectl logs deployment/fake-db-01
 
 With Helm, add `--namespace decoys` to the last one.
 
-Then touch a decoy **from another device on your network**, not from the machine that runs the agent. The hits appear
-in the hub within a few seconds. To try a login, with a made-up password:
+Then touch a decoy **from another device on your network**, as a real attacker would, not from the machine that runs the
+agent. The hits appear in the hub within a few seconds. To try a login:
 
 ```bash
-ssh -o PubkeyAuthentication=no test@<its address>
+ssh test@<its address>
 ```
 
-Without that option, `ssh` offers your own public keys first, and the decoy reports those too. To try a scan, which
-needs packet mode:
+When it asks for a password, type a made-up one. The decoy refuses it, and reports it as a hit. If you have SSH keys, you
+also get a hit for each of those: `ssh` offers your public keys first, and asks for a password only once they're refused.
+
+To try a scan, which needs packet mode:
 
 ```bash
 sudo nmap -Pn -sS -p 22 <its address>
