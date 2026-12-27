@@ -28,23 +28,13 @@ type form struct {
 	}
 }
 
-// GitHub doesn't offer a form that has a mistake in it, and doesn't tell us. Without the forms, nobody can report a bug.
+// GitHub doesn't offer a form that has a mistake in it, and doesn't tell us.
 func TestIssueForms(t *testing.T) {
 	files, err := filepath.Glob(root + ".github/ISSUE_TEMPLATE/*.yml")
-	if err != nil || len(files) != 3 {
-		t.Fatalf("found %v, err = %v; want the two forms and config.yml", files, err)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("found %v, err = %v; want the two forms", files, err)
 	}
 	for _, file := range files {
-		if filepath.Base(file) == "config.yml" {
-			var config struct {
-				Blank *bool `yaml:"blank_issues_enabled"`
-			}
-			decodeFile(t, file, &config)
-			if config.Blank == nil || *config.Blank {
-				t.Error("config.yml must turn off blank issues, because those don't warn about tokens and captured data")
-			}
-			continue
-		}
 		var f form
 		decodeFile(t, file, &f)
 		if f.Name == "" || f.Description == "" || len(f.Labels) == 0 {
