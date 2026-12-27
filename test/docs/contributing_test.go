@@ -1,7 +1,6 @@
 package docs
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,20 +8,12 @@ import (
 
 // Whoever runs the commands in CONTRIBUTING.md must get the same result as the pipeline, so they have to be the same.
 func TestContributingHasTheChecksOfThePipeline(t *testing.T) {
-	read := func(file string) string {
-		t.Helper()
-		data, err := os.ReadFile("../../" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
-	_, block, _ := strings.Cut(read("CONTRIBUTING.md"), "```bash\n")
+	_, block, _ := strings.Cut(readFile(t, "CONTRIBUTING.md"), "```bash\n")
 	block, rest, ok := strings.Cut(block, "```\n")
 	if !ok || strings.Contains(rest, "```") {
 		t.Fatal("CONTRIBUTING.md must have one block of commands")
 	}
-	pipeline := read(".github/workflows/pipeline.yml")
+	pipeline := readFile(t, ".github/workflows/pipeline.yml")
 	tests, _, ok := strings.Cut(pipeline, "\n  fuzz:\n")
 	if !ok {
 		t.Fatal("the pipeline has no fuzz job after the tests")

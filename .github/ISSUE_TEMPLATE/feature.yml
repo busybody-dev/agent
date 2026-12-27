@@ -1,0 +1,21 @@
+name: Suggest a change
+description: Something the agent can't do yet, or could do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is for the agent: its decoys, what it detects, and how to run it. Everyone can read this, so leave out your
+        token, captured data and real addresses.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Say why the agent can't do it today. That helps more than a finished design.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: If you have an idea.

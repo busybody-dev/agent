@@ -1,0 +1,62 @@
+name: Report a bug
+description: The agent doesn't do what the docs say, or doesn't work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everyone can read this, so leave out your token, captured data and real addresses.** A hit can contain a real
+        password. Replace them with something made up, such as `192.0.2.10`.
+
+        Found a security problem? Don't report it here. Follow the
+        [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Also say what you expected, and how to make it happen again if you know.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: It's in the first line of the agent's log. `latest` isn't enough, because it changes.
+      placeholder: 2027.105.93045
+    validations:
+      required: true
+  - type: dropdown
+    id: run
+    attributes:
+      label: How do you run the agent?
+      options:
+        - Docker
+        - Docker Compose
+        - Kubernetes with Helm
+        - Kubernetes without Helm
+        - VM
+        - Another way
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: The command, file or values you start the agent with, without the token.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        From the start, if you can. Here is
+        [how to see it](https://github.com/busybody-dev/agent/blob/main/docs/install.md#check-that-it-works). It never
+        contains the token or captured data, but it can contain addresses.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I left out my token, captured data and real addresses.
+          required: true

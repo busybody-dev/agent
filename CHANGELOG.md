@@ -2,6 +2,11 @@
 
 What changed, for the people who run the agent. Newest first.
 
+## 2026-12-27
+
+- [Reporting a bug or suggesting a change](https://github.com/busybody-dev/agent/issues/new/choose) now has a form that
+  asks for what we need to help. Nothing changes in how the agent works.
+
 ## 2026-12-26
 
 - [Install](docs/install.md#vm) now says how to run the agent in a VM of its own, with an example for Flatcar.
