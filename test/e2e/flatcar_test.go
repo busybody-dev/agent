@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -122,7 +123,14 @@ func TestDocsFlatcar(t *testing.T) {
 		t.Fatalf("the test doesn't know where to add the options for its hub:\n%s", config)
 	}
 	write(t, dir, "fake-db-01.bu", strings.Replace(config, run, run+strings.Replace(toHub(h), h.cert, "/etc/hub.crt", 1), 1))
-	mustShell(t, dir, example(t, "docs/install.md", butane))
+	convert := example(t, "docs/install.md", butane)
+	image := regexp.MustCompile(`quay\.io/\S+`).FindString(convert)
+	if image == "" {
+		t.Fatalf("the test doesn't know which image to download for:\n%s", convert)
+	}
+	// The example downloads the image too, but only tries once. A connection that breaks must not stop a release.
+	mustShell(t, "", "for wait in 5 15 30 60; do docker pull --quiet "+image+" && exit; sleep $wait; done; docker pull --quiet "+image)
+	mustShell(t, dir, convert)
 	fromDocs, err := os.ReadFile(filepath.Join(dir, "fake-db-01.ign"))
 	if err != nil {
 		t.Fatal(err)
