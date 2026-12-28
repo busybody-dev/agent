@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks a release the way people get it: without a login, on a machine that has nothing of it yet. The image and the
 # chart must be public and signed, the chart must install that image, and whoever doesn't choose a version must get
-# this one, or a newer one that came out in the meantime.
-# It needs docker, helm and cosign.
+# this one, or a newer one that came out in the meantime. The SBOMs must be on the release page.
+# It needs docker, helm, cosign and curl.
 # Usage: check-release.sh <version>
 set -euo pipefail
 
@@ -20,6 +20,14 @@ if ! grep --quiet --fixed-strings "image: \"$repo:$version\"" <<<"$installs"; th
   echo "The chart doesn't install $repo:$version."
   exit 1
 fi
+
+for arch in amd64 arm64; do
+  sbom=$(curl --fail --silent --show-error --location --retry 5 "https://github.com/$GITHUB_REPOSITORY/releases/download/$version/sbom-$arch.json")
+  if ! grep --quiet '"spdxVersion"' <<<"$sbom"; then
+    echo "sbom-$arch.json on the release page isn't an SBOM."
+    exit 1
+  fi
+done
 
 docker pull "$repo:latest"
 latest=$(docker image inspect "$repo:latest" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')

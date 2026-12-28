@@ -90,7 +90,7 @@ func releaseCalls(version string) []string {
 	const identity = " --certificate-identity https://github.com/busybody-dev/agent/.github/workflows/pipeline.yml@refs/heads/main" +
 		" --certificate-oidc-issuer https://token.actions.githubusercontent.com "
 	return []string{
-		`gh release list --limit 1 --json tagName --jq .[0].tagName // ""`,
+		`gh release list --exclude-drafts --limit 1 --json tagName --jq .[0].tagName // ""`,
 		"syft scan docker:agent:amd64 --output spdx-json=sbom-amd64.json",
 		"docker tag agent:amd64 " + repo + ":" + version,
 		"docker push " + repo + ":" + version,
@@ -111,7 +111,7 @@ func releaseCalls(version string) []string {
 		"cosign sign --yes " + signedChart,
 		"cosign verify" + identity + signedChart,
 		"docker buildx imagetools create --tag " + repo + ":latest " + signed,
-		"gh release create " + version + " --target abc --title " + version + " --notes-file notes.md --latest",
+		"gh release create " + version + " sbom-amd64.json sbom-arm64.json --target abc --title " + version + " --notes-file notes.md --latest",
 	}
 }
 
@@ -204,6 +204,7 @@ func published(t *testing.T, version, latest, newest string) *place {
 		"docker": `case "$*" in *inspect*) echo ` + latest + `;; esac`,
 		"helm":   `case "$*" in template*) echo '          image: "` + repo + `:` + version + `"';; show*) printf 'appVersion: 9\nversion: ` + newest + `\n';; esac`,
 		"cosign": "",
+		"curl":   `echo '{"spdxVersion":"SPDX-2.3"}'`,
 	})
 	return p
 }
@@ -212,11 +213,14 @@ func TestCheckRelease(t *testing.T) {
 	const version = "2026.1225.70000"
 	const verify = "cosign verify --certificate-identity https://github.com/busybody-dev/agent/.github/workflows/pipeline.yml@refs/heads/main" +
 		" --certificate-oidc-issuer https://token.actions.githubusercontent.com "
+	const sbom = "curl --fail --silent --show-error --location --retry 5 https://github.com/busybody-dev/agent/releases/download/" + version + "/sbom-"
 	calls := []string{
 		verify + repo + ":" + version,
 		verify + charts + "/agent:" + version,
 		"docker pull " + repo + ":" + version,
 		"helm template check oci://" + charts + "/agent --version " + version + " --set token=x,decoys[0].type=ssh,decoys[0].port=22",
+		sbom + "amd64.json",
+		sbom + "arm64.json",
 		"docker pull " + repo + ":latest",
 		`docker image inspect ` + repo + `:latest --format {{index .Config.Labels "org.opencontainers.image.version"}}`,
 		"helm show chart oci://" + charts + "/agent",
@@ -245,4 +249,8 @@ func TestCheckRelease(t *testing.T) {
 	})
 	failAtEveryCall(t, len(calls), func() *place { return published(t, version, version, version) }, func(*place, int) {}, "check-release.sh", version)
 	published(t, version, version, version).want(outcome{false, "usage"}, "check-release.sh")
+
+	p := published(t, version, version, version)
+	p.fake(map[string]string{"curl": `case "$*" in *arm64*) echo '<html>';; *) echo '{"spdxVersion":"SPDX-2.3"}';; esac`})
+	p.want(outcome{false, "sbom-arm64.json on the release page isn't an SBOM"}, "check-release.sh", version)
 }

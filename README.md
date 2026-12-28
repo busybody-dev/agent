@@ -99,8 +99,9 @@ version.
 The Go version and the certificate authorities update by themselves, and so does any library with a known
 vulnerability: a daily job runs the new ones through the same tests, and releases them if they pass.
 
-`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs, the lists of
-everything inside, one for each kind of processor.
+The SBOMs, the lists of everything inside, are files on the page of each
+[release](https://github.com/busybody-dev/agent/releases), one for each kind of processor. They're attached to the image
+too, and signed: `cosign verify-attestation` with `--type spdxjson` and the same options shows those.
 
 ## How it works
 

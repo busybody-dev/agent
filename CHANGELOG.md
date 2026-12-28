@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-28
 
+- The SBOMs, the lists of everything inside the image, are now also files on the page of each
+  [release](https://github.com/busybody-dev/agent/releases), so you can get them without `cosign`.
 - [Install](docs/install.md#vm) now keeps the tool that converts the settings of a Flatcar VM off the network, because the
   file has your token in it.
 - Fixed: when the daily update moved several libraries at once, it could move one back to an older version, and undo the
