@@ -5,6 +5,8 @@ What changed, for the people who run the agent. Newest first.
 ## 2026-12-28
 
 - The agent is now built and released on Ubuntu 26.04. It's still tested on 24.04 too. Nothing changes in how it works.
+- The [protocol](docs/protocol.md) and [configuration](docs/configuration.md) now link to
+  [busybody.dev](https://busybody.dev) too. Nothing changes in how the agent works.
 
 ## 2026-12-27
 

@@ -1,6 +1,7 @@
 # Ingest protocol
 
-How the Busybody agent reports to a hub. By default, that's the hosted Busybody hub, and you only set a `token`.
+How the Busybody agent reports to a hub. By default, that's the hosted Busybody hub, which is coming soon at
+[busybody.dev](https://busybody.dev). For that one, you only set a `token`.
 
 Any receiver that you write can speak this protocol too. To send everything there instead, set `hub` in the agent's
 [settings](configuration.md) to its address, and `token` to one that it accepts. It gets exactly the same requests.
