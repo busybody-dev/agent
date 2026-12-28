@@ -3,8 +3,8 @@
 The agent is a container image, `ghcr.io/busybody-dev/agent`, for 64-bit Intel, AMD and ARM machines running
 Linux. One container is one fake host. Run as many as you like, each with its own token.
 
-You need a token from the hub, and outbound HTTPS to it, directly or [through a
-proxy](configuration.md#behind-a-proxy). Every setting is in [configuration](configuration.md).
+You need a token from the hub, which is coming soon at [busybody.dev](https://busybody.dev), and outbound HTTPS to it,
+directly or [through a proxy](configuration.md#behind-a-proxy). Every setting is in [configuration](configuration.md).
 
 - [Docker](#docker)
 - [Docker Compose](#docker-compose)
