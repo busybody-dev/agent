@@ -1,8 +1,12 @@
 package scripts
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -118,13 +122,15 @@ func finding(id, module, fixed string) string {
 	return start + "}]}}\n" + start + `,"package":"` + module + `/x","function":"F"}]}}` + "\n"
 }
 
-// vulnerable returns a place where govulncheck reports this. now is what go does afterwards.
+// vulnerable returns a place where govulncheck reports this. now is what go does afterwards. The first time it's asked for
+// the version of a library, that's still the old one.
 func vulnerable(t *testing.T, report, now string) *place {
 	t.Helper()
 	p := newPlace(t)
 	p.write("work/CHANGELOG.md", changelog)
 	p.write("report", `{"config":{"protocol_version":"v1.0.0"}}`+"\n"+`{"osv":{"id":"GO-2026-1"}}`+"\n"+report)
-	p.fake(map[string]string{"go": `case "$*" in *" -json "*) cat "$PLACE/report";; "list "*) echo "v9.${#5}.0";; ` + now + ` esac`})
+	p.fake(map[string]string{"go": `case "$*" in *" -json "*) cat "$PLACE/report";; "list "*)
+[ "$(grep -c -x -F "go $*" "$PLACE/calls")" = 1 ] && echo v0.1.0 || echo "v9.${#5}.0";; ` + now + ` esac`})
 	return p
 }
 
@@ -146,17 +152,17 @@ func TestUpdateLibraries(t *testing.T) {
 		"nothing is vulnerable": {"", "", nil, "", outcome{ok: true}},
 		"any library, and the newest of its fixes": {
 			finding("GO-2026-2", "example.com/abc", "v0.10.0") + finding("GO-2026-1", "example.com/abc", "v0.9.0") + finding("GO-2026-3", "example.com/a", "v2.0.0"), "",
-			[]string{get + "a@>=v2.0.0", list + "a", get + "abc@>=v0.10.0", list + "abc", "go mod tidy"},
+			[]string{list + "a", get + "a@>=v2.0.0", list + "abc", get + "abc@>=v0.10.0", list + "a", list + "abc", "go mod tidy"},
 			note + "a to v9.13.0, which fixes GO-2026-3.\n" + note + "abc to v9.15.0, which fixes GO-2026-1, GO-2026-2.\n", outcome{ok: true}},
 		"the fix isn't in a release yet": {finding("GO-2026-1", "example.com/a", "v0.9.1-0.2026"), `*">="*) exit 1;;`,
-			[]string{get + "a@>=v0.9.1-0.2026", get + "a@v0.9.1-0.2026", list + "a", "go mod tidy"},
+			[]string{list + "a", get + "a@>=v0.9.1-0.2026", get + "a@v0.9.1-0.2026", list + "a", "go mod tidy"},
 			note + "a to v9.13.0, which fixes GO-2026-1.\n", outcome{ok: true}},
 		"Go itself":                            {finding("GO-2026-1", "stdlib", "v1.27.6"), "", nil, "", outcome{ok: true}},
 		"Go itself, and it affects the agent":  {finding("GO-2026-1", "stdlib", "v1.27.6"), affected, nil, "", outcome{false, "no update fixes it yet"}},
 		"no fix, but the agent doesn't use it": {finding("GO-2026-1", "example.com/a", ""), "", nil, "", outcome{ok: true}},
 		"no fix, and it affects the agent":     {finding("GO-2026-9", "example.com/a", ""), affected, nil, "", outcome{false, "GO-2026-9 is bad"}},
 		"one with a fix and one without": {finding("GO-2026-1", "example.com/a", "v2.0.0") + finding("GO-2026-9", "example.com/a", ""), affected,
-			[]string{get + "a@>=v2.0.0", list + "a", "go mod tidy"},
+			[]string{list + "a", get + "a@>=v2.0.0", list + "a", "go mod tidy"},
 			note + "a to v9.13.0, which fixes GO-2026-1.\n", outcome{false, "no update fixes it yet"}},
 	}, func(t *testing.T, c struct {
 		report, now string
@@ -178,10 +184,90 @@ func TestUpdateLibraries(t *testing.T) {
 	})
 }
 
+// libraries returns a place with the real go command, and libraries that need each other. Only govulncheck is a stand-in.
+func libraries(t *testing.T, report string) *place {
+	t.Helper()
+	p := vulnerable(t, report, "")
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.fake(map[string]string{"go": `case "$*" in *" -json "*) cat "$PLACE/report";; "run "*) ;; *) exec "` + realGo + `" "$@";; esac`})
+	p.env = append(p.env, "GOPROXY=file://"+p.dir+"/proxy", "GOSUMDB=off", "GOFLAGS=-modcacherw", "GOMODCACHE="+p.dir+"/cache", "GOWORK=off", "GOTOOLCHAIN=local")
+	const newerB = "require example.com/b v1.5.0\n"
+	for _, l := range []struct{ name, version, needs string }{
+		{"a", "v1.0.0", ""}, {"a", "v1.1.0", newerB},
+		{"b", "v1.0.0", ""}, {"b", "v1.1.0", ""}, {"b", "v1.5.0", ""},
+		{"c", "v1.0.0", ""}, {"c", "v1.1.0", newerB},
+		{"d", "v1.0.0-rc.1", ""}, {"d", "v1.0.0-rc.2", ""}, {"d", "v1.0.0", ""},
+	} {
+		mod, code := "module example.com/"+l.name+"\n\ngo 1.21\n\n"+l.needs, "package "+l.name+"\n"
+		if l.needs != "" {
+			code += "\nimport _ \"example.com/b\"\n"
+		}
+		var archive bytes.Buffer
+		z := zip.NewWriter(&archive)
+		for file, content := range map[string]string{"go.mod": mod, "code.go": code} {
+			w, err := z.Create("example.com/" + l.name + "@" + l.version + "/" + file)
+			if err == nil {
+				_, err = w.Write([]byte(content))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		dir := "proxy/example.com/" + l.name + "/@v/"
+		if err := os.MkdirAll(filepath.Join(p.dir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p.write(dir+"list", p.read(dir+"list")+l.version+"\n")
+		p.write(dir+l.version+".info", `{"Version":"`+l.version+`"}`)
+		p.write(dir+l.version+".mod", mod)
+		p.write(dir+l.version+".zip", archive.String())
+	}
+	p.write("work/x.go", "package x\n\nimport (\n\t_ \"example.com/a\"\n\t_ \"example.com/b\"\n\t_ \"example.com/c\"\n\t_ \"example.com/d\"\n)\n")
+	p.write("work/go.mod", "module x\n\ngo 1.21\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0\n\texample.com/c v1.0.0\n\texample.com/d v1.0.0-rc.1\n)\n")
+	return p
+}
+
+// Libraries can need each other. Updating one must never move another one back, and the notes must have the versions that
+// the agent ends up with.
+func TestUpdateLibrariesNeverMovesBack(t *testing.T) {
+	each(t, map[string]struct{ report, versions, notes string }{
+		"an update brings a newer version of the next one": {
+			finding("GO-2026-1", "example.com/a", "v1.1.0") + finding("GO-2026-2", "example.com/b", "v1.1.0"),
+			"a v1.1.0, b v1.5.0, c v1.0.0, d v1.0.0-rc.1", "a to v1.1.0, which fixes GO-2026-1; b to v1.5.0, which fixes GO-2026-2"},
+		"an update brings a newer version of the one before": {
+			finding("GO-2026-1", "example.com/b", "v1.1.0") + finding("GO-2026-2", "example.com/c", "v1.1.0"),
+			"a v1.0.0, b v1.5.0, c v1.1.0, d v1.0.0-rc.1", "b to v1.5.0, which fixes GO-2026-1; c to v1.1.0, which fixes GO-2026-2"},
+		"a pre-release is older than its release": {
+			finding("GO-2026-1", "example.com/d", "v1.0.0"),
+			"a v1.0.0, b v1.0.0, c v1.0.0, d v1.0.0", "d to v1.0.0, which fixes GO-2026-1"},
+		"one fix is in a pre-release and one in its release": {
+			finding("GO-2026-1", "example.com/d", "v1.0.0-rc.2") + finding("GO-2026-2", "example.com/d", "v1.0.0"),
+			"a v1.0.0, b v1.0.0, c v1.0.0, d v1.0.0", "d to v1.0.0, which fixes GO-2026-1, GO-2026-2"},
+	}, func(t *testing.T, c struct{ report, versions, notes string }) {
+		p := libraries(t, c.report)
+		p.want(outcome{ok: true}, "update-libraries.sh")
+		find := func(file, pattern string) (found []string) {
+			for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(p.read("work/"+file), -1) {
+				found = append(found, m[1])
+			}
+			return found
+		}
+		equal(t, "versions", find("go.mod", `(?m)^\texample\.com/(\w v\S+)`), strings.Split(c.versions, ", "))
+		equal(t, "notes", find("CHANGELOG.md", `(?m)^- Security: updated the library example\.com/(.*)\.$`), strings.Split(c.notes, "; "))
+	})
+}
+
 // If the report or an update fails, it must not look as if nothing is vulnerable.
 func TestUpdateLibrariesFails(t *testing.T) {
-	// The calls are the report, a version that isn't released, the version itself, its number, tidying up and the check.
-	for _, i := range []int{1, 3, 4, 5, 6} {
+	// The calls are the report, the old version, one that isn't released, the version itself, its number, tidying up and the
+	// check.
+	for _, i := range []int{1, 2, 4, 5, 6, 7} {
 		p := vulnerable(t, finding("GO-2026-1", "example.com/a", "v2.0.0"), `*">="*) exit 1;;`)
 		p.env = append(p.env, fmt.Sprint("FAIL_AT=", i))
 		p.want(outcome{ok: false}, "update-libraries.sh")
