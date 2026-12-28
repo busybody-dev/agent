@@ -4,6 +4,7 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-28
 
+- The [README](README.md) now says that the hub will have a free plan. Nothing changes in how the agent works.
 - The [README](README.md) and [install](docs/install.md) now link to [busybody.dev](https://busybody.dev), and say that
   the hub isn't open yet. Nothing changes in how the agent works.
 - The agent is now built and released on Ubuntu 26.04. It's still tested on 24.04 too. Nothing changes in how it works.

@@ -54,8 +54,9 @@ Hits include what was sent to the decoy, such as attempted passwords, because th
 
 ## Run it
 
-**The Busybody hub isn't open yet.** It's coming soon, at [busybody.dev](https://busybody.dev). Until then, you can send
-the hits to [a receiver of your own](docs/protocol.md#writing-a-receiver).
+**The Busybody hub isn't open yet.** It's coming soon, at [busybody.dev](https://busybody.dev), and will have a [free
+plan](https://busybody.dev/#pricing) that needs no card. Until then, you can send the hits to [a receiver of your
+own](docs/protocol.md#writing-a-receiver).
 
 Here is how to run the agent with Docker. For Docker Compose, Helm, plain Kubernetes and a VM of its own, see
 [install](docs/install.md).
