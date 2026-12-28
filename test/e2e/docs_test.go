@@ -734,9 +734,10 @@ func testHelm(t *testing.T, h *hub) {
 	touchService(t, "postgres-backup", "8080")
 	waitForHit(t, h, "fake-db-01", 8080)
 	mustShell(t, dir, "helm uninstall fake-db-01 --cascade foreground --wait")
-	if left := mustShell(t, dir, "kubectl get deployments,services,secrets --output name"); strings.Contains(left, "fake-db-01") {
-		t.Errorf("after uninstalling, this is left:\n%s", left)
-	}
+	// Helm 4 can stop waiting while Kubernetes still removes the last of it.
+	waitFor(t, "Kubernetes to remove everything after uninstalling", func() bool {
+		return !strings.Contains(mustShell(t, dir, "kubectl get deployments,services,secrets --output name"), "fake-db-01")
+	})
 
 	docsSay(t, "Set it to the name of a secret that has the token in the key\n  `token`, and leave out `token`.")
 	use("strict")
