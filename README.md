@@ -13,8 +13,8 @@ because it looks a lot like normal traffic.
 Busybody puts decoys in their way. A decoy looks like one more server, but nothing legitimate has a reason to talk to
 it. So when something does, you want to know.
 
-This is the open-source honeypot agent for [Busybody](https://github.com/busybody-dev). One agent is one fake host: it
-opens the decoys and reports everything that touches them.
+This is the open-source honeypot agent for [Busybody](https://busybody.dev). One agent is one fake host: it opens the
+decoys and reports everything that touches them.
 
 ## Who it's for
 
@@ -54,7 +54,10 @@ Hits include what was sent to the decoy, such as attempted passwords, because th
 
 ## Run it
 
-Here is how with Docker. For Docker Compose, Helm, plain Kubernetes and a VM of its own, see
+**The Busybody hub isn't open yet.** It's coming soon, at [busybody.dev](https://busybody.dev). Until then, you can send
+the hits to [a receiver of your own](docs/protocol.md#writing-a-receiver).
+
+Here is how to run the agent with Docker. For Docker Compose, Helm, plain Kubernetes and a VM of its own, see
 [install](docs/install.md).
 
 Copy the agent's token from the hub, and choose the decoys:
