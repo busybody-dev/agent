@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-28
 
+- A change to the docs that breaks the check after a release now stops before the release. Version 2026.1228.153903
+  itself is fine: only that check failed. Nothing changes in how the agent works.
 - The SBOMs, the lists of everything inside the image, are now also files on the page of each
   [release](https://github.com/busybody-dev/agent/releases), so you can get them without `cosign`.
 - [Install](docs/install.md#vm) now keeps the tool that converts the settings of a Flatcar VM off the network, because the

@@ -131,6 +131,47 @@ func TestDocsHaveNoOtherCommands(t *testing.T) {
 	}
 }
 
+// Some tests only run after a release. A change to the docs that breaks one must fail before that.
+func TestDocsHaveWhatIsTested(t *testing.T) {
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, name := range files {
+		file, err := parser.ParseFile(gotoken.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if function, ok := call.Fun.(*ast.Ident); !ok || function.Name != "docsSay" {
+				return true
+			}
+			literal, ok := call.Args[1].(*ast.BasicLit)
+			if !ok {
+				t.Errorf("%s has a docsSay without a plain string, so this test can't check it", name)
+				return true
+			}
+			text, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found++
+			if !inDocs(t, text) {
+				t.Errorf("%s looks for %q, which the docs no longer say", name, text)
+			}
+			return true
+		})
+	}
+	if found == 0 {
+		t.Error("found nothing that the tests look for in the docs")
+	}
+}
+
 // example returns the one code block in the file that has this part.
 func example(t *testing.T, file, part string) string {
 	t.Helper()
@@ -159,13 +200,20 @@ func fill(t *testing.T, example string) string {
 // docsSay checks that a command which the test uses is in the docs, and returns it.
 func docsSay(t *testing.T, command string) string {
 	t.Helper()
+	if !inDocs(t, command) {
+		t.Fatalf("the docs no longer say %q", command)
+	}
+	return command
+}
+
+func inDocs(t *testing.T, text string) bool {
+	t.Helper()
 	for file := range examples {
-		if strings.Contains(read(t, file), command) {
-			return command
+		if strings.Contains(read(t, file), text) {
+			return true
 		}
 	}
-	t.Fatalf("the docs no longer say %q", command)
-	return ""
+	return false
 }
 
 // shell runs a script in a folder, and returns what it printed.
@@ -361,7 +409,7 @@ func checkFromDevice(t *testing.T, h *hub) {
 func TestDocsReleased(t *testing.T) {
 	command := example(t, "README.md", verify)
 	mustShell(t, "", command)
-	docsSay(t, "`cosign verify-attestation` with `--type spdxjson` and the same options shows the SBOMs")
+	docsSay(t, "`cosign verify-attestation` with `--type spdxjson` and the same options shows those.")
 	if out := mustShell(t, "", strings.Replace(command, verify, "cosign verify-attestation --type spdxjson ", 1)); !strings.Contains(out, "payload") {
 		t.Errorf("there are no SBOMs:\n%s", out)
 	}
@@ -698,7 +746,7 @@ func testHelm(t *testing.T, h *hub) {
 	if !strings.Contains(install, " "+chart+" ") {
 		t.Fatalf("the docs don't install %s:\n%s", chart, install)
 	}
-	mustShell(t, dir, strings.Replace(docsSay(t, "helm show values "+chart), chart, file, 1))
+	mustShell(t, dir, strings.Replace(docsSay(t, "helm show values oci://ghcr.io/busybody-dev/charts/agent"), chart, file, 1))
 	install = strings.Replace(install, chart, file, 1) + " --values hub.yaml --wait --timeout 90s"
 	use := func(namespace string) {
 		h.forget()
