@@ -122,6 +122,23 @@ func TestWithNetRaw(t *testing.T) {
 	p := newPlace(t)
 	p.fake(map[string]string{"sudo": "exit 3"})
 	p.want(outcome{ok: false}, "with-net-raw.sh", "some.test", "-test.v", "a b")
-	equal(t, "calls", p.calls(), []string{fmt.Sprintf("sudo --preserve-env setpriv --reuid=%d --regid=%d --init-groups "+
-		"--bounding-set=-all,+net_raw --inh-caps=-all,+net_raw --ambient-caps=-all,+net_raw -- some.test -test.v a b", os.Getuid(), os.Getgid())})
+	call := strings.Join(p.calls(), "\n")
+	if want := fmt.Sprintf("sudo setpriv --reuid=%d --regid=%d --init-groups --bounding-set=-all,+net_raw --inh-caps=-all,+net_raw "+
+		"--ambient-caps=-all,+net_raw -- env ", os.Getuid(), os.Getgid()); !strings.HasPrefix(call, want) {
+		t.Errorf("got the call %q, want it to start with %q", call, want)
+	}
+	if want := " some.test -test.v a b"; !strings.HasSuffix(call, want) {
+		t.Errorf("got the call %q, want it to end with %q", call, want)
+	}
+}
+
+// Not every sudo can keep the environment. Without it, the tests don't know what to expect, and go has no home.
+func TestWithNetRawKeepsTheEnvironment(t *testing.T) {
+	p := newPlace(t)
+	p.fake(map[string]string{
+		"sudo":      `while [ "$1" != -- ]; do shift; done; shift; exec env -i PATH="$PATH" "$@"`,
+		"some.test": `printf '<%s>' "$NET_RAW" "$SETTING" "$EMPTY" "${EMPTY-unset}" "$@"`,
+	})
+	p.env = append(p.env, "NET_RAW=yes", "SETTING=a  b=$HOME\n'c' \"d\"", "EMPTY=")
+	p.want(outcome{true, "<yes><a  b=$HOME\n'c' \"d\"><><><-test.v><a b>"}, "with-net-raw.sh", "some.test", "-test.v", "a b")
 }
