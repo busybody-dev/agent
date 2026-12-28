@@ -22,9 +22,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            machine: ubuntu-24.04
+            machine: ubuntu-26.04
           - arch: arm64
-            machine: ubuntu-24.04-arm
+            machine: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,9 +69,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            machine: ubuntu-24.04
+            machine: ubuntu-26.04
           - arch: arm64
-            machine: ubuntu-24.04-arm
+            machine: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,7 +85,7 @@ jobs:
 
   codeql:
     name: Test (CodeQL)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -113,7 +113,7 @@ jobs:
   build:
     name: Build
     needs: [test, fuzz, codeql]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -193,7 +193,7 @@ jobs:
   docs:
     name: Test the docs
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,7 +229,7 @@ jobs:
     name: Release
     needs: [build, test-image, docs]
     if: github.ref == 'refs/heads/main' # Never true for a pull request.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # One at a time, so that "latest" never goes back to an older version.
     concurrency:
@@ -273,9 +273,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            machine: ubuntu-24.04
+            machine: ubuntu-26.04
           - arch: arm64
-            machine: ubuntu-24.04-arm
+            machine: ubuntu-26.04-arm
     env:
       VERSION: ${{ needs.build.outputs.version }}
     steps:
