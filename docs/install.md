@@ -264,10 +264,11 @@ systemd:
         WantedBy=multi-user.target
 ```
 
-Flatcar needs it in another format, so convert it:
+Flatcar needs it in another format, so convert it with Butane, a tool from the CoreOS project. The file has your token in
+it, so `--network none` keeps the tool off the network:
 
 ```bash
-docker run --rm --interactive quay.io/coreos/butane:release --strict \
+docker run --rm --interactive --network none quay.io/coreos/butane:release --strict \
   < fake-db-01.bu > fake-db-01.ign
 ```
 
