@@ -4,6 +4,8 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-28
 
+- Fixed: when the daily update moved several libraries at once, it could move one back to an older version, and undo the
+  fix of another one with it. This never happened in a release.
 - The [README](README.md) now says that the hub will have a free plan. Nothing changes in how the agent works.
 - The [README](README.md) and [install](docs/install.md) now link to [busybody.dev](https://busybody.dev), and say that
   the hub isn't open yet. Nothing changes in how the agent works.
