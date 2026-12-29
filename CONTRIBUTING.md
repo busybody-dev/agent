@@ -4,7 +4,8 @@ Thanks for helping. Start with the [guide for every Busybody
 repository](https://github.com/busybody-dev/.github/blob/main/CONTRIBUTING.md). It explains how to report a bug, when
 to open an issue before you write code, and what the agent must keep doing. This page adds what a change to the agent needs.
 
-**Found a security problem?** Don't open an issue or a pull request. Follow the [security
+**Found a security problem?** Don't open an issue or a pull request. Write to
+[security@busybody.dev](mailto:security@busybody.dev), and follow the [security
 policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
 
 ## Check your change

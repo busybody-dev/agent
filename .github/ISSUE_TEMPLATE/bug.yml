@@ -8,8 +8,10 @@ body:
         **Everyone can read this, so leave out your token, captured data and real addresses.** A hit can contain a real
         password. Replace them with something made up, such as `192.0.2.10`.
 
-        Found a security problem? Don't report it here. Follow the
-        [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
+        Found a security problem? Don't report it here. Write to [security@busybody.dev](mailto:security@busybody.dev),
+        and follow the [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
+
+        Can't share the details in public? Write to [support@busybody.dev](mailto:support@busybody.dev).
   - type: textarea
     id: happened
     attributes:

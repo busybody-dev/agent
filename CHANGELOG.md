@@ -2,6 +2,11 @@
 
 What changed, for the people who run the agent. Newest first.
 
+## 2026-12-29
+
+- You can now write to [support@busybody.dev](mailto:support@busybody.dev) for help, and report a security problem to
+  [security@busybody.dev](mailto:security@busybody.dev). Nothing changes in how the agent works.
+
 ## 2026-12-28
 
 - A change to the docs that breaks the check after a release now stops before the release. Version 2026.1228.153903

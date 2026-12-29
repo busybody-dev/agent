@@ -122,10 +122,11 @@ Set it up with a config file or environment variables. See [configuration](docs/
 ## Help and contributing
 
 - [Changelog](CHANGELOG.md)
-- [Getting help](https://github.com/busybody-dev/.github/blob/main/SUPPORT.md)
+- [Getting help](https://github.com/busybody-dev/.github/blob/main/SUPPORT.md), or write to
+  [support@busybody.dev](mailto:support@busybody.dev)
 - [Contributing](CONTRIBUTING.md)
-- Found a security problem? Please report it privately. See the
-  [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
+- Found a security problem? Please report it privately, to [security@busybody.dev](mailto:security@busybody.dev). See
+  the [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
 
 ## License
 
