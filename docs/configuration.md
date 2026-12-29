@@ -158,5 +158,5 @@ says how many. If the limit is far too low, the log and every heartbeat have a w
 If packet mode fails for another reason than a missing `NET_RAW`, the decoys keep running too. The log and
 every heartbeat say why. The agent doesn't try again until you restart it.
 
-If you can't find out what's wrong, write to [support@busybody.dev](mailto:support@busybody.dev) with the agent's version
-and its log. Leave out your token and captured data.
+If you can't find out what's wrong, [open an issue](https://github.com/busybody-dev/agent/issues/new/choose) with the
+agent's version and its log. Everyone can read it, so leave out your token, captured data and real addresses.

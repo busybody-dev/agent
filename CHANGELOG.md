@@ -4,8 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-29
 
-- You can now write to [support@busybody.dev](mailto:support@busybody.dev) for help, and report a security problem to
-  [security@busybody.dev](mailto:security@busybody.dev). Nothing changes in how the agent works.
+- You can now report a security problem to [security@busybody.dev](mailto:security@busybody.dev). For anything else, please
+  still open an issue. Only if you can't share the details in public, write to
+  [support@busybody.dev](mailto:support@busybody.dev). Nothing changes in how the agent works.
 
 ## 2026-12-28
 

@@ -11,7 +11,8 @@ body:
         Found a security problem? Don't report it here. Write to [security@busybody.dev](mailto:security@busybody.dev),
         and follow the [security policy](https://github.com/busybody-dev/.github/blob/main/SECURITY.md).
 
-        Can't share the details in public? Write to [support@busybody.dev](mailto:support@busybody.dev).
+        Only if you can't share the details in public, write to [support@busybody.dev](mailto:support@busybody.dev)
+        instead.
   - type: textarea
     id: happened
     attributes:
