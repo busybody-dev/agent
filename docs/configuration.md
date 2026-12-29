@@ -64,6 +64,9 @@ from the file.
 | `udp`  | Records what is sent, and never replies                                  |
 | `http` | Asks for a login, refuses every one, and records every request in full   |
 
+More types will follow. If you're missing one, [suggest
+it](https://github.com/busybody-dev/agent/issues/new?template=feature.yml).
+
 `tcp`, `http` and `ssh` decoys report every connection, even one that sends nothing. They close a connection
 after 60 seconds, or once it has sent more than the 64 KiB a hit can hold. Each one keeps at most 256
 connections open at once, or fewer if [the agent can open only a few files](#when-something-is-wrong). Any more are

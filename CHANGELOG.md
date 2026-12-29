@@ -4,6 +4,9 @@ What changed, for the people who run the agent. Newest first.
 
 ## 2026-12-29
 
+- The docs now say that more types of decoys will follow, and where to suggest one. If you wrote your own receiver, make
+  sure that it accepts hits from [types it doesn't know](docs/protocol.md#writing-a-receiver). Nothing changes in how the
+  agent works.
 - You can now report a security problem to [security@busybody.dev](mailto:security@busybody.dev). For anything else, please
   still open an issue. Only if you can't share the details in public, write to
   [support@busybody.dev](mailto:support@busybody.dev). Nothing changes in how the agent works.

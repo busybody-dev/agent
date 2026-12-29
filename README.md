@@ -111,6 +111,9 @@ You run one agent for each fake host. It opens decoy ports and waits:
 - **HTTP** asks for a username and password, refuses every login and records each request in full.
 - **TCP** and **UDP** record whatever is sent to them.
 
+More types of decoys will follow. If you're missing one, [suggest
+it](https://github.com/busybody-dev/agent/issues/new?template=feature.yml).
+
 When the agent has the `NET_RAW` capability, it also catches SYN, FIN, NULL and Xmas scans on any
 port, and ICMP echo requests, even if nothing ever connects to a decoy.
 

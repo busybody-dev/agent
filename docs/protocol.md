@@ -307,7 +307,8 @@ longer than the time that's left. The rest is lost.
    Keep one event per `id`. A complete hit replaces a partial one with the same `id`, never the other way
    round.
 4. Don't rely on order. Hits can arrive late, or after newer ones, so sort by `ts`.
-5. Ignore fields you don't know, and answer `2xx` to `event` types you don't know.
+5. Ignore fields you don't know, and answer `2xx` to `event` types you don't know. Accept hits from decoy types you don't
+   know too, because more will follow.
 6. Treat everything in `detail` as hostile. Never run it, render it as HTML or put it in a log
    unescaped. It can also contain real passwords, so protect it.
 
